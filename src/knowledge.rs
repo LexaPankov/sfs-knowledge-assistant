@@ -264,6 +264,21 @@ impl Knowledge {
                             short_source(&entry.source),
                             entry.page.unwrap_or_default()
                         ));
+                        // Membrane-specific versions, e.g. FI-P-16,0-TPO.
+                        for variant in self.variants.iter().filter(|v| {
+                            v.code.starts_with(code.as_str())
+                                && concepts
+                                    .membranes
+                                    .iter()
+                                    .any(|m| v.code.to_lowercase().ends_with(&format!("-{m}")))
+                        }) {
+                            text.push_str(&format!(
+                                "\n- {}: version of {code} for {} membranes, material no. {}",
+                                variant.code,
+                                concepts.membranes.join("/").to_uppercase(),
+                                variant.material_no
+                            ));
+                        }
                     }
                 }
                 let (_, first, _, _) = companions[0];
@@ -401,13 +416,32 @@ fn concepts(lower: &str) -> Concepts {
     c
 }
 
+/// The product's own kind, read from the first sentence of its description
+/// ("Carbon steel impact anchor ... To be combined with stress plates." is a
+/// fastener, not a stress plate).
+fn kind_of(description: &str) -> &'static str {
+    let first = description
+        .to_lowercase()
+        .split(". ")
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let position = |terms: &[&str]| terms.iter().filter_map(|t| first.find(t)).min();
+    let candidates = [
+        ("fastener", position(&["fastener", "anchor", "screw"])),
+        ("stress plate", position(&["stress plate"])),
+        ("sleeve", position(&["sleeve"])),
+    ];
+    candidates
+        .iter()
+        .filter_map(|(kind, at)| at.map(|at| (at, *kind)))
+        .min()
+        .map(|(_, kind)| kind)
+        .unwrap_or("other")
+}
+
 fn kind_matches(description: &str, kinds: &[&str]) -> bool {
-    let lower = description.to_lowercase();
-    kinds.iter().any(|kind| match *kind {
-        "fastener" => lower.contains("fastener") || lower.contains("anchor"),
-        other => lower.contains(other),
-    }) && !(kinds == ["fastener"]
-        && (lower.contains("stress plate") || lower.contains(" sleeve with")))
+    kinds.contains(&kind_of(description))
 }
 
 fn describe_concepts(c: &Concepts) -> String {
@@ -500,9 +534,9 @@ mod tests {
                 {"fastener": "TIA-T25-6,3×70", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 240, "min_mm": 250, "max_mm": 265, "source": "PS/TIA.pdf", "page": 2},
                 {"fastener": "ASTL50/160-250", "sleeves": ["ASTL50/160-250"], "sleeve_length_mm": 150, "min_mm": 160, "max_mm": 250, "source": "PS/ASTL.pdf", "page": 2}
             ],
-            "variants": [{"code": "TIA-T25-6,3×90", "material_no": "1748379"}],
+            "variants": [{"code": "TIA-T25-6,3×90", "material_no": "1748379"}, {"code": "FI-P-16,0-TPO", "material_no": "1326162"}],
             "products": {
-                "DT-4,8": [{"description": "Carbon steel impact anchor for structural concrete substrates.", "substrates": ["structural_concrete"], "membranes": [], "source": "PS/x.pdf", "page": 3, "listed_in": "FI-R-20n"}],
+                "DT-4,8": [{"description": "Carbon steel impact anchor for structural concrete substrates. To be combined with sleeves or stress plates.", "substrates": ["structural_concrete"], "membranes": [], "source": "PS/x.pdf", "page": 3, "listed_in": "FI-R-20n"}],
                 "LBS-8,0": [{"description": "Self-threading fastener for aerated concrete substrates.", "substrates": ["aerated_concrete"], "membranes": [], "source": "PS/y.pdf", "page": 3, "listed_in": "R50-LN"}],
                 "IF/IG-C-82×40": [{"description": "Convex, 82×40 mm metal stress plate for use on rigid surfaces.", "substrates": ["rigid_surface"], "membranes": [], "source": "PS/z.pdf", "page": 2, "listed_in": "DT-4.8"}],
                 "IRD-82×40": [{"description": "82×40 mm metal stress plate for use on non-rigid surfaces.", "substrates": ["non_rigid_surface"], "membranes": [], "source": "PS/z.pdf", "page": 2, "listed_in": "DT-4.8"}],
