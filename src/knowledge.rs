@@ -132,36 +132,45 @@ impl Knowledge {
         // choosing between them, so all are listed rather than one invented.
         fits.sort_by_key(|row| (fastener_length(&row.fastener), row.sleeve_length_mm));
         let best = fits[0];
-        let describe = |row: &ClampRow| {
-            let sleeves = if row.sleeves.len() == 1 && row.sleeves[0] == row.fastener {
-                "pre-assembled sleeve".to_string()
-            } else {
-                format!("sleeve {}", row.sleeves.join(" or "))
-            };
-            let material = row
-                .material_no
-                .clone()
-                .or_else(|| self.material_no(&row.fastener))
-                .map(|m| format!(", material no. {m}"))
-                .unwrap_or_default();
-            format!(
-                "{} with {} length {} mm: clamping length {}-{} mm{} (page {})",
-                row.fastener,
-                sleeves,
-                row.sleeve_length_mm,
-                row.min_mm,
-                row.max_mm,
-                material,
-                row.page.unwrap_or_default()
-            )
-        };
+        // Grouped by fastener so every option stays visible with its
+        // material number; the table admits several and ranks none.
         let mut text = format!(
-            "SFS product data (computed from the clamping-length table): every combination whose clamping length covers {target} mm:"
+            "SFS product data (computed from the clamping-length table, {} page {}): combinations whose clamping length covers {target} mm, by fastener:",
+            short_source(&best.source),
+            best.page.unwrap_or_default()
         );
-        for row in fits.iter().take(8) {
-            text.push_str(&format!("\n- {}", describe(row)));
+        let mut fasteners: Vec<&str> = Vec::new();
+        for row in &fits {
+            if !fasteners.contains(&row.fastener.as_str()) {
+                fasteners.push(&row.fastener);
+            }
         }
-        text.push_str("\nThe table does not rank these; all are valid for this build-up.");
+        for fastener in fasteners.iter().take(6) {
+            let material = fits
+                .iter()
+                .find(|row| row.fastener == *fastener)
+                .and_then(|row| row.material_no.clone())
+                .or_else(|| self.material_no(fastener))
+                .map(|m| format!(" (material no. {m})"))
+                .unwrap_or_default();
+            let options: Vec<String> = fits
+                .iter()
+                .filter(|row| row.fastener == *fastener)
+                .map(|row| {
+                    let sleeves = if row.sleeves.len() == 1 && row.sleeves[0] == row.fastener {
+                        "pre-assembled sleeve".to_string()
+                    } else {
+                        format!("sleeve {}", row.sleeves.join(" or "))
+                    };
+                    format!(
+                        "{sleeves} {} mm -> clamping length {}-{} mm",
+                        row.sleeve_length_mm, row.min_mm, row.max_mm
+                    )
+                })
+                .collect();
+            text.push_str(&format!("\n- {fastener}{material}: {}", options.join("; ")));
+        }
+        text.push_str("\nEvery listed combination is valid for this build-up; the table does not rank them, so list them all.");
         Some(fact_chunk("clamping", text, &best.source, best.page))
     }
 
@@ -226,62 +235,64 @@ impl Knowledge {
                 }
             }
             if !companions.is_empty() {
+                let substrate = concepts
+                    .substrates
+                    .iter()
+                    .map(|s| s.replace('_', " "))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let membrane = concepts.membranes.join("/").to_uppercase();
+                let (_, first, partner, via) = &companions[0];
                 let mut text = format!(
-                    "SFS product data (computed from product-sheet tables) for {}:",
-                    describe_concepts(concepts)
+                    "SFS product data (computed from product-sheet tables): fastening {membrane} membranes to {substrate}."
                 );
+                // The plate documented for this membrane, its membrane version,
+                // the sleeve it is combined with, and that sleeve's fasteners.
+                if let Some(plate) = self.products.get(via.as_str()).and_then(|entries| {
+                    entries.iter().find(|e| {
+                        e.description
+                            .to_lowercase()
+                            .contains("in combination with sleeve")
+                    })
+                }) {
+                    text.push_str(&format!(
+                        "\nStress plate: {via} - {} ({} page {}).",
+                        plate.description,
+                        short_source(&plate.source),
+                        plate.page.unwrap_or_default()
+                    ));
+                }
+                for variant in self.variants.iter().filter(|v| {
+                    v.code.starts_with(via.as_str())
+                        && concepts
+                            .membranes
+                            .iter()
+                            .any(|m| v.code.to_lowercase().ends_with(&format!("-{m}")))
+                }) {
+                    text.push_str(&format!(
+                        "\nVersion for {membrane} membranes: {}, material no. {}.",
+                        variant.code, variant.material_no
+                    ));
+                }
+                text.push_str(&format!(
+                    "\nSleeve: {partner} (the stress plate is documented in combination with this sleeve)."
+                ));
+                text.push_str(&format!(
+                    "\nFasteners for {substrate} documented for sleeve {partner} ({} page {}):",
+                    short_source(&first.source),
+                    first.page.unwrap_or_default()
+                ));
                 let mut seen = Vec::new();
-                for (other, entry, partner, via) in &companions {
+                for (other, entry, _, _) in &companions {
                     if seen.contains(other) {
                         continue;
                     }
                     seen.push(*other);
-                    text.push_str(&format!(
-                        "\n- {other}: {} (listed for sleeve {partner}, which stress plate {via} is documented with; {} page {})",
-                        entry.description,
-                        short_source(&entry.source),
-                        entry.page.unwrap_or_default()
-                    ));
+                    text.push_str(&format!("\n- {other}: {}", entry.description));
                 }
-                for (code, entry) in self.products.iter().filter_map(|(c, es)| {
-                    es.iter()
-                        .find(|e| {
-                            concepts
-                                .membranes
-                                .iter()
-                                .all(|m| e.membranes.iter().any(|x| x == m))
-                        })
-                        .map(|e| (c, e))
-                }) {
-                    if entry
-                        .description
-                        .to_lowercase()
-                        .contains("in combination with sleeve")
-                    {
-                        text.push_str(&format!(
-                            "\n- {code}: {} ({} page {})",
-                            entry.description,
-                            short_source(&entry.source),
-                            entry.page.unwrap_or_default()
-                        ));
-                        // Membrane-specific versions, e.g. FI-P-16,0-TPO.
-                        for variant in self.variants.iter().filter(|v| {
-                            v.code.starts_with(code.as_str())
-                                && concepts
-                                    .membranes
-                                    .iter()
-                                    .any(|m| v.code.to_lowercase().ends_with(&format!("-{m}")))
-                        }) {
-                            text.push_str(&format!(
-                                "\n- {}: version of {code} for {} membranes, material no. {}",
-                                variant.code,
-                                concepts.membranes.join("/").to_uppercase(),
-                                variant.material_no
-                            ));
-                        }
-                    }
-                }
-                let (_, first, _, _) = companions[0];
+                text.push_str(
+                    "\nThis is the documented answer: name the plate, sleeve and fasteners.",
+                );
                 return Some(fact_chunk("application", text, &first.source, first.page));
             }
         }
@@ -552,8 +563,11 @@ mod tests {
             kb().facts("Welche TIA und Tüllenlänge brauche ich für 250 mm Aufbau auf Beton?");
         assert_eq!(facts.len(), 1);
         let text = &facts[0].text;
-        assert!(text.contains("TIA-T25-6,3×90 with sleeve RP50n or RP75n length 210 mm: clamping length 220-255 mm, material no. 1748379"), "{text}");
-        assert!(text.contains("TIA-T25-6,3×70 with sleeve RP50n or RP75n length 240 mm"));
+        assert!(text.contains("TIA-T25-6,3×90 (material no. 1748379): sleeve RP50n or RP75n 210 mm -> clamping length 220-255 mm"), "{text}");
+        assert!(
+            text.contains("sleeve RP50n or RP75n 240 mm -> clamping length 250-265 mm"),
+            "{text}"
+        );
         assert!(!text.contains("clamping length 220-235"), "{text}");
         assert!(!text.contains("ASTL"), "asked for TIA: {text}");
         let any = kb().facts("Which sleeve for 250 mm build-up on concrete?");
