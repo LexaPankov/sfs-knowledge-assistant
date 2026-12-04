@@ -55,6 +55,7 @@ impl ApertusClient {
                 "model": self.model,
                 "temperature": 0.0,
                 "stream": false,
+                "response_format": { "type": "json_object" },
                 "messages": [
                     { "role": "system", "content": system },
                     { "role": "user", "content": user }
@@ -105,14 +106,23 @@ Do not output any source ID that is not provided below."#;
         };
         let mut context = String::new();
         for (index, source) in sources.iter().enumerate() {
+            let structured_tables = if source.table_blocks.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\nComplete structured table evidence (JSON): {}",
+                    serde_json::to_string(&source.table_blocks).unwrap_or_default()
+                )
+            };
             context.push_str(&format!(
-                "[S{}] id={} | document={} | location={} | language={}\n{}\n\n",
+                "[S{}] id={} | document={} | location={} | language={}\n{}{}\n\n",
                 index + 1,
                 source.id,
                 source.source,
                 source.location,
                 source.language,
-                source.text
+                source.text,
+                structured_tables
             ));
         }
         let user = format!(
@@ -138,12 +148,13 @@ Return only valid JSON with keys: passed (boolean), issues (array of short strin
             .enumerate()
             .map(|(index, source)| {
                 format!(
-                    "[S{}] id={} | {} | {}\n{}",
+                    "[S{}] id={} | {} | {}\n{}\nStructured table evidence: {}",
                     index + 1,
                     source.id,
                     source.source,
                     source.location,
-                    source.text
+                    source.text,
+                    serde_json::to_string(&source.table_blocks).unwrap_or_default()
                 )
             })
             .collect::<Vec<_>>()

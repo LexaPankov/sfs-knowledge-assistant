@@ -39,19 +39,20 @@ async fn main() -> Result<()> {
 
     let store = QdrantStore::new(&config)?;
     store.ensure_collection().await?;
-    let embedder = EmbeddingEngine::new(config.bge_cache_dir.clone());
+    let embedder = EmbeddingEngine::new(&config.embedding_url)?;
     let total = chunks.len();
-    let batches = chunks.chunks(16);
+    let batch_size = 64;
+    let batches = chunks.chunks(batch_size);
     let batch_count = batches.len();
     for (index, batch) in batches.enumerate() {
-        let texts = batch.iter().map(|chunk| chunk.text.clone()).collect();
+        let texts = batch.iter().map(DocumentChunk::retrieval_text).collect();
         let embeddings = embedder.embed_batch(texts).await?;
         store.upsert_batch(batch, &embeddings).await?;
         println!(
             "Indexed batch {}/{} ({} of {} chunks)",
             index + 1,
             batch_count,
-            ((index + 1) * 16).min(total),
+            ((index + 1) * batch_size).min(total),
             total
         );
     }
