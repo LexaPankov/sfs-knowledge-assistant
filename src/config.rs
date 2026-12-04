@@ -12,6 +12,15 @@ pub struct Config {
     pub corpus_version: String,
     pub port: u16,
     pub verifier_enabled: bool,
+    /// Let Apertus pick the most useful sources from a wider candidate set.
+    pub rerank_enabled: bool,
+    /// Original documents, served read-only so the UI can open a cited page.
+    pub docs_dir: Option<std::path::PathBuf>,
+    /// Reserve context slots for documents whose title names a product code
+    /// from the question (e.g. "BS-6,1" → "BS-6.1_Product Sheet").
+    pub product_code_boost: bool,
+    pub web_dir: std::path::PathBuf,
+    pub docling_bin: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -44,6 +53,25 @@ impl Config {
                 .unwrap_or_else(|_| "true".to_string())
                 .parse()
                 .unwrap_or(true),
+            rerank_enabled: env::var("RERANK")
+                .map(|value| value != "false" && value != "0")
+                .unwrap_or(true),
+            product_code_boost: env::var("PRODUCT_CODE_BOOST")
+                .map(|value| value != "false" && value != "0")
+                .unwrap_or(true),
+            docs_dir: env::var_os("SFS_DOCS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(Into::into),
+            docling_bin: env::var_os("DOCLING_BIN").map(Into::into),
+            web_dir: env::var_os("WEB_DIR").map(Into::into).unwrap_or_else(|| {
+                // Prefer the React build when present; fall back to the plain UI.
+                let built = std::path::PathBuf::from("apps/web/dist");
+                if built.join("index.html").is_file() {
+                    built
+                } else {
+                    "web".into()
+                }
+            }),
         })
     }
 }

@@ -3,6 +3,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+const QUERY_INSTRUCTION: &str = "Given a question about SFS fastening products, retrieve the technical documentation passages that answer it";
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SparseVector {
     pub indices: Vec<usize>,
@@ -83,13 +85,32 @@ impl EmbeddingEngine {
             .next()
             .context("embedding service returned no vector")
     }
+
+    /// Embeds a user question. Qwen3-Embedding expects an instruction prefix
+    /// on queries (documents are embedded without one); the sparse vector is
+    /// built from the bare question so exact product codes still match.
+    pub async fn embed_query(&self, question: &str) -> Result<EmbeddingPair> {
+        let terms = crate::glossary::expansions(question).join(" ");
+        let instructed = if terms.is_empty() {
+            format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question}")
+        } else {
+            format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question} ({terms})")
+        };
+        let mut pair = self.embed_one(instructed).await?;
+        pair.sparse = lexical_vector(&format!("{question} {terms}"));
+        Ok(pair)
+    }
 }
 
-fn lexical_vector(text: &str) -> SparseVector {
+/// Hashed term counts for Qdrant's IDF sparse index. Product codes stay whole
+/// ("bs-6.1", "fi-r-20n"); decimal commas become points so "BS-6,1" in a table
+/// matches "BS-6.1" in a file name, and "_" separates words in file names.
+pub fn lexical_vector(text: &str) -> SparseVector {
     let mut counts: HashMap<u32, u32> = HashMap::new();
     let mut token = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.' | ',') {
+        let ch = if ch == ',' { '.' } else { ch };
+        if ch.is_alphanumeric() || matches!(ch, '-' | '/' | '.') {
             token.push(ch);
         } else {
             add_token(&mut counts, &token);
@@ -121,4 +142,27 @@ fn add_token(counts: &mut HashMap<u32, u32>, token: &str) {
     }
     let index = hash.max(1);
     *counts.entry(index).or_default() += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lexical_vector;
+
+    #[test]
+    fn decimal_comma_and_point_codes_share_a_term() {
+        let comma = lexical_vector("BS-6,1×300");
+        let point = lexical_vector("BS-6.1_Product Sheet");
+        assert!(
+            comma
+                .indices
+                .iter()
+                .any(|index| point.indices.contains(index))
+        );
+        assert!(
+            !lexical_vector("BS-S-6,1")
+                .indices
+                .iter()
+                .any(|index| point.indices.contains(index))
+        );
+    }
 }

@@ -1,62 +1,317 @@
-# Technical report — `project name`, `team name`
+# Technical report — SFS Knowledge Assistant, `TeamName`
 
-A deeper write-up than the README: what you built, how it works, and what the
-numbers say.
+Trusted, cited answers from SFS flat-roof fastening documentation, built on
+Apertus v1.5.
 
 - **Challenge partner:** SFS
 - **Challenge:** SFS Product Knowledge Assistant - Trusted answers from technical product documentation
 - **Event:** On-site Basel
-- **Team:** `team name` — `member`, `member`, `member`
+- **Team:** `TeamName` — `member`, `member`, `member`
 - **Demo:** `link to video`
+- **Code:** this repository, branch `main`
 
 ## 1. Summary
 
-The problem, your approach, and the headline result in one paragraph.
+SFS sales and support staff answer technical questions about fasteners,
+sleeves, stress plates and setting tools from about 800 documents in four
+languages: catalogues, product sheets, approvals, operating instructions and
+training videos. Wrong answers here are expensive: a wrong length, material
+number or pre-drilling rule ends up on a roof. We built a retrieval-augmented
+assistant that answers **only** from those documents, cites the exact document
+and page for every material fact, and refuses, abstains or asks a clarifying
+question when the evidence is missing. Tables (product ranges, pre-drilling
+matrices) are extracted as structured cell grids rather than flattened text, so
+Apertus sees which value belongs to which row and column. Answers whose
+citations do not resolve to retrieved sources are withheld, and a second
+Apertus pass checks safety-relevant and comparison answers against the
+evidence.
+
+**Headline result.** On the 20 SFS practice questions the final system answers
+**14–15 correctly** (70–75 %, up from 11 at the first full-corpus run) with a
+median response time of **about 7 s**; price and wind-design questions are
+answered instantly. On the 5 held-out test questions, run once after the
+configuration was frozen, it answers **3 of 5 correctly**, shows the right
+behaviour on 4 of 5, and never states a wrong fact as verified.
 
 ## 2. Architecture
 
-Components, data flow, and where each one runs. Put diagrams in `docs/` and
-reference them here.
+```
+ Browser (web/)                     ── HTML/CSS/JS, no framework
+   │  POST /api/v1/ask | /compare
+   ▼
+ Rust API (Axum, src/)               ── validation, exact-answer cache, citation checks
+   ├─► Embedding sidecar (MLX, :8081)   Qwen3-Embedding-0.6B, 1024-d, local
+   ├─► Qdrant (:6333, Docker)           dense + sparse (IDF) vectors, payload with TableBlocks
+   └─► Apertus v1.5 70B (OpenAI-compatible API, Keera / CSCS gateway)
+          1. draft answer as JSON {status, answer, citation_ids}
+          2. optional verifier pass   {passed, issues}
+```
+
+**Ingestion (offline, `src/bin/ingest.rs`).** PDF, DOCX and PPTX are parsed
+with Docling.rs (layout model + TableFormer for PDF tables, OCR off for digital
+PDFs); XLSX with Calamine; video transcripts (.txt/.srt) as text. Docling's
+hybrid chunker produces ≤512-token chunks. Each table is normalised to a
+`TableBlock` — cells with row/column index, spans, header flags and provenance
+(PDF page + bounding box, DOCX table index, PPTX slide, XLSX sheet + A1 range).
+For search, every table is also serialised to *signed rows*
+(`Product = BS-6.1; Length = 300 mm; Material no. = …`); the complete table
+stays in the Qdrant payload and is passed to Apertus as evidence. Images are
+skipped. Schema: [docs/CHUNK_FORMAT.md](docs/CHUNK_FORMAT.md).
+
+**Indexing (`src/bin/indexer.rs`).** Each chunk is embedded as
+`Document: <title>\n<text>` (the title carries the product name that short
+chunks lack). Points get a dense vector and a hashed lexical sparse vector with
+Qdrant's IDF modifier, plus a `corpus_version` payload used as a hard filter.
+
+**Routing (`src/router.rs`).** Questions about prices and project-specific wind
+uplift design never depend on the documents; they are answered at once, in
+the question's language, with a referral (webshop / sales, SFS Roof
+Calculator), without a model call.
+
+**Retrieval (`src/qdrant.rs`, `src/glossary.rs`).**
+- The question is embedded with the Qwen3 query instruction. A small
+  flat-roof glossary adds the English/German equivalents of its technical
+  terms (*Drehzahl → rpm, Tülle → sleeve, Beton → concrete*), because product
+  sheets are English while questions arrive in four languages.
+- Sparse terms keep product codes whole and treat decimal commas as points,
+  so `BS-6,1`, `BS-6.1` and `2156413` match exactly.
+- **Product-aware context.** When the question names a product code and a
+  product sheet exists for it, the *whole* sheet (4–6 pages, tables printed
+  complete and in order) becomes the first source; three more slots go to
+  documents whose title names that exact code (`BS-6.1`, not `BS-S-6.1`).
+- **Source ranking.** Current catalogues, product sheets and installation
+  guidance rank first; bulletins up to 2019 (e.g. the superseded 2017
+  catalogue) and warranties, declarations and certificates rank last unless
+  the question asks for them.
+- The remaining slots are filled from dense search, with two reserved for
+  exact lexical hits; 6–8 sources in total.
+
+**Generation (`src/apertus.rs`).** Sources are labelled `[S1]…[S8]` with
+document, location and language. Tables are sent as header lines plus
+`column = value` rows, each complete table once (≈3–5× shorter than the JSON
+cell grid, which also cut median latency from ~20 s to ~7 s). The system prompt restricts Apertus to the
+excerpts, treats them as untrusted data (prompt-injection guard), forbids
+invented prices, dimensions, calculations and standards claims, and requires a
+JSON reply with one of `answered | needs_clarification | not_in_documents |
+out_of_scope`. Rules calibrated on the training questions: answer when any
+excerpt (including table headers) holds the information, ask back only for a
+genuinely missing parameter, never transfer a value to another product,
+substrate or condition, and never infer what SFS does or does not sell from
+an excerpt's silence. Temperature is 0.
+
+**Trust layer (`src/api.rs`).**
+- Every `answered` reply must cite at least one source and every inline
+  `[S#]` marker must resolve to a retrieved source; otherwise the answer is
+  withheld and the status becomes `needs_human_review`.
+- For comparisons and safety-relevant questions (loads, wind uplift, torque,
+  rpm, pre-drilling, concrete, installation) a second Apertus call verifies
+  the draft against the same evidence. A failed check keeps the cited draft
+  visible behind an explicit "not fully confirmed" warning.
+- System messages follow the question's language (EN/DE/FR/IT).
+- Answers are cached per (question, language, mode, corpus version, model).
+
+**UI.** One page: ask or compare, answer language (default: same as the
+question), status pill, latency, verifier flag and source cards with document,
+page/sheet/slide and excerpt.
 
 ### Target architecture (mandatory)
 
-State which of the three architectures your project is deployable in, and how
-it meets that constraint:
+The system is deployable **on-premise (a)** and in a **sovereign Swiss cloud
+(c)**; it becomes **air-gapped (b)** when Apertus is served locally.
 
-- **a) On-premise** — on the organisation's own infrastructure, under its own administration.
-- **b) Air-gapped** — with no external network connection at runtime.
-- **c) Sovereign Swiss cloud** — on a cloud platform operated in Switzerland, under Swiss jurisdiction, with Swiss data residency.
+| Component | Where it runs | Network at runtime |
+| --- | --- | --- |
+| Web UI + Rust API | organisation's server | none external |
+| Qdrant | local Docker container | none external |
+| Embedding model (Qwen3-0.6B, MLX) | same host, localhost only | none external |
+| Apertus v1.5 70B | Keera gateway on CSCS infrastructure (Switzerland) | HTTPS to the gateway — only the question and the ≤8 selected excerpts leave the host |
 
-List any external dependencies, and separate build time from runtime.
+- **Sovereign Swiss cloud:** as demonstrated — generation runs on Swiss
+  infrastructure under Swiss jurisdiction; documents, extracted text and the
+  vector index never leave the organisation.
+- **On-premise / air-gapped:** point `LLM_BASE_URL` at any OpenAI-compatible
+  server hosting Apertus weights (e.g. vLLM with `swiss-ai/Apertus-v1.5-70B`,
+  or the 8B model on a single GPU). No code changes; nothing else needs the
+  network.
+- **Build time vs runtime.** Build time downloads Rust crates, the pinned
+  Docling.rs binary and its ONNX models (SHA-256 checked), the Qwen3 tokenizer
+  and embedding weights, and the Qdrant image. Runtime needs none of these
+  downloads.
+- **Portability note.** The embedding sidecar uses MLX and therefore Apple
+  Silicon. On Linux servers the same model runs under any OpenAI-style
+  embedding server (e.g. `text-embeddings-inference`); the API only expects
+  `POST /embed {texts} → {vectors}` with 1024-d vectors.
 
 ## 3. Use of Apertus
 
-- **Model:** `e.g. swiss-ai/Apertus-v1.5-8B`
-- **How it is used:** inference | fine-tuning | evaluation | red-teaming | agents / tool use
-- **Where it runs:** `local weights, hosted endpoint, ...`
-
-Prompts, adapters, quantisation, serving stack — whatever a reader needs to
-rebuild your setup.
+- **Model:** `swiss-ai/Apertus-v1.5-70B` (`apertus-v1-5-70b`)
+- **How it is used:** inference — grounded answer generation with structured
+  JSON output; a second inference pass as evidence verifier; in Paper Check,
+  claim and funding-statement extraction and claim-vs-citation judgement;
+  and, for evaluation only, as LLM judge against the SFS reference answers.
+- **Where it runs:** hosted endpoint, Keera gateway on CSCS
+  (`https://gateway.keera.ch/api/v1`), OpenAI-compatible chat completions,
+  `temperature = 0`, `response_format = json_object`.
+- No fine-tuning or adapters. Prompts are in `src/apertus.rs` (answer and
+  verifier), `src/research.rs` (Paper Check) and
+  `scripts/evaluate_answers.py` (judge).
 
 ## 4. Data
 
-What you used, where it came from, and its licence. Flag anything personal or
-non-redistributable, and keep it out of the repository (see `.gitignore`).
-If data comes from human subjects or contains personal information, describe
-how consent was obtained.
+- **SFS corpus** (Hack Apertus download, 819 files, 1.05 GB): 621 PDF (≈8,300
+  pages), 10 DOCX, 6 PPTX, 10 XLSX, 28 video transcripts, 144 images (skipped).
+  Use is restricted to Hack Apertus by SFS Group Schweiz AG; personal and
+  commercial data were blacked out by SFS. **No document, extracted text,
+  chunk or embedding is committed**: `storage/`, `.models/` and the Qdrant
+  volume are git-ignored. Judges need the original download link from the
+  challenge README.
+- **Practice set** (in `practice_set/`, provided by SFS): 10 training and 10
+  extra training questions used for development; the 5 test questions were
+  kept for a single held-out run.
+- **Synthetic fixtures** (`tests/fixtures/`, generated by
+  `scripts/generate_table_fixtures.py`) exercise table extraction in every
+  format.
+- No human-subject data was collected.
 
-## 5. Limitations
+## 5. Evaluation
 
-Where it breaks, what you did not test, and known failure modes.
+Method: `scripts/evaluate_answers.py` sends every question through the
+running API (`language=auto`, cold cache) and records status, cited sources,
+and server latency. It scores (1) **behaviour** — the expected outcome
+(answer / no answer / clarifying question) versus the returned status;
+(2) **gold document cited** — whether a cited file matches the SFS
+"source of truth"; and (3) **correctness** — Apertus as judge against the
+reviewed answer, must-have facts and must-not-say facts
+(`correct / partially_correct / incorrect`).
 
-## 6. Reproducibility
+Full-corpus index: 674 files, 23,153 chunks (6,773 with structured tables),
+17,630 indexed after capping verbatim boilerplate (e.g. warranty terms
+repeated in 224 documents) at two copies. Each row below is one complete run
+of all questions through the API; "behaviour" counts answer / abstain /
+clarify matching the expectation.
 
-What a judge needs to get your numbers back: hardware, runtime, seeds, and the
-exact commit.
+| Run | Change | Correct | Partial | Wrong | Behaviour | Gold doc cited | Median | p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v2 | full hybrid index, baseline prompt | 11 | 2 | 7 | 14/20 | 2/4 | 6.2 s | 18.2 s |
+| v3 | glossary, paperwork demoted, calibrated prompt, table text | 12 | 2 | 6 | 14/20 | 4/4 | 19.8 s | 63.5 s |
+| v5 | router, whole product sheet, smaller table budget | 14 | 2 | 4 | 14/20 | 4/4 | 4.1 s | 20.2 s |
+| v6 | current documents ranked first | 15 | 1 | 4 | 14/20 | 4/4 | 7.0 s | 31.8 s |
+| **v7** | **recent bulletins kept at normal rank (frozen)** | **14** | **0** | **6** | **15/20** | **4/4** | **7.2 s** | **20.8 s** |
+| **Test** | **5 held-out questions, run once on v7** | **3** | **0** | **2** | **4/5** | **2/2** | **4.7 s** | **5.3 s** |
 
+*Training set = 10 + 10 extra SFS questions; "gold doc" applies to the four
+answerable training questions with a page reference.*
+
+**Reading the numbers.**
+- Questions about one product's data (length range, material number,
+  pre-drilling, rpm in timber) are now consistently right; FS-003, which
+  mixed up 300/500 mm in the pilot, is correct in every full-corpus run.
+- Abstentions are reliable: prices, price lists, wind design and a
+  substrate the product is not documented for are declined with the right
+  referral; the ambiguous "does the sleeve fit our screw?" is not guessed.
+- Run-to-run variation of ±1–2 answers exists even at temperature 0 (shared
+  gateway); v6 vs. v7 is within that noise, so v7 was kept for its simpler,
+  better-founded ranking rule.
+- **Remaining failures.** Selection-table questions ("which TIA and sleeve
+  for a 250 mm build-up on concrete", "which screws and sleeve for TPO on
+  concrete") need several tables combined and are flagged for review rather
+  than answered; "list all" and "difference between systems" answers are
+  sometimes incomplete; whether SFS supplies insulation boards is answered
+  as "not in the documents" instead of "out of scope".
+- **Held-out failures.** FS-010 asks in which languages a declaration of
+  performance exists: the answer is spread over 20 pages, retrieval saw only
+  part of them (4 of 19 languages). FS-038 asks for a length that does not
+  exist (false premise): the model replied without a citation and the
+  citation gate withheld the answer — safe, but not helpful.
+- No answer in any run stated an unsupported fact as verified: unsupported
+  drafts were withheld or shown behind an explicit "not fully confirmed"
+  warning.
+
+## 6. Limitations
+
+- **Images and scanned pages are not read.** 144 images are skipped and OCR
+  is off; facts that exist only in drawings or scanned approvals are
+  invisible to the assistant.
+- **Table extraction is model-based.** TableFormer can merge or split cells on
+  dense catalogue pages; when values from neighbouring rows are similar (e.g.
+  lengths 300 vs 500 mm) a wrong row association is possible. The verifier and
+  citation checks reduce, but do not eliminate, this risk.
+- **Old and new document versions coexist** (e.g. 2017 and 2025 catalogues).
+  The assistant cites the document it used but does not yet prefer the newest
+  version automatically.
+- **No engineering calculations.** Wind-uplift design and pull-out values for
+  a specific project are deliberately out of scope (the SFS Roof Calculator is
+  the tool for that) and are answered with a referral.
+- **Latency** is dominated by the 70B model through a shared gateway; the
+  verifier roughly doubles it for safety-relevant questions.
+- **Evaluation size.** 20 practice questions are too few for confidence
+  intervals; LLM-as-judge can be lenient or strict and was spot-checked by
+  hand.
+- **Embedding sidecar is Apple Silicon only** in this prototype (see §2).
+- **Whole-document questions** (e.g. "in which languages…") and **false
+  premises** (a length that does not exist) are weak spots; see §5.
+- **Indexing time.** On an M1 the full ingest took ~2 h and embedding
+  ~2.5 h; a GPU server reduces both to minutes.
+
+## 7. Paper Check: the same engine for research
+
+To show that "every claim needs a source" generalises, the same Apertus
+pipeline checks research papers (tab *Paper Check*, `src/research.rs`),
+using only free, keyless services:
+
+1. A DOI or arXiv ID → metadata, references, funders and retraction status
+   from **OpenAlex** and **Crossref**; open-access full text (arXiv / OA PDF)
+   read with Docling.
+2. Apertus extracts the key claims and quotes the paper's own funding and
+   competing-interest statements.
+3. Each claim is matched to the abstracts of the three most similar cited
+   works (local Qwen3 embeddings) and judged *supported / partly supported /
+   contradicted / not confirmed by abstracts*; the paper's own results are
+   labelled as such rather than "unsupported".
+4. Funders named in the paper are compared with registry metadata; retracted
+   references and self-citations are counted. Example: for *Attention Is All
+   You Need* the paper has no funding statement while OpenAlex lists nine
+   funders — a registry error worth flagging, not misconduct.
+5. The report (and every funding pledge for follow-up studies) is
+   timestamped in **Bitcoin through OpenTimestamps**: free, no wallet, no
+   fees; the `.ots` proof plus the stamped JSON verify at opentimestamps.org.
+
+Limits: claims are checked against abstracts, not full cited papers; pledges
+are commitments, no money moves; registry funder data is incomplete. Payment
+by milestone and on-chain attestations are the next step.
+
+## 8. Reproducibility
+
+Hardware used: Apple M1, 8 GB RAM, macOS 14; Docker Desktop. The reported
+numbers come from commit `1e5e2a4` (frozen configuration, index
+`sfs_v2` / corpus version `sfs-2026-12-04`).
+
+```sh
+# 0. prerequisites: Rust ≥1.85, Docker, Python 3.11, Apple Silicon
+cp .env.example .env            # set LLM_API_KEY; LLM_NAME/LLM_BASE_URL preset
+docker compose up -d qdrant
+./scripts/setup-local-tools.sh  # Docling.rs + tokenizer (pinned, checksummed)
+./scripts/setup-mlx-embedder.sh # then start the printed embedder command
+(cd apps/web && npm ci && npm run build)  # React UI, served by the API
+# set SFS_DOCS_DIR in .env to the corpus folder so cited PDFs open in the UI
+# 1. ingest the authorised corpus (≈2–3 h on M1)
+cargo run --release --bin ingest -- /path/to/SFS_HackApertus_Basel_2026 storage/sfs_chunks_v2.jsonl
+# 2. index (collection and corpus version come from .env)
+cargo run --release --bin indexer -- storage/sfs_chunks_v2.jsonl
+#    (--resume continues an interrupted run; --sparse-only refreshes lexical vectors)
+# 3. serve on http://localhost:8080
+cargo run --release
+# 4. evaluate
+python3 scripts/evaluate_answers.py --judge --out storage/eval/training
+python3 scripts/evaluate_answers.py practice_set/SFS_test_set_5.jsonl --judge --out storage/eval/test
+# 5. final question set (no answers): CSV with answer, sources, latency
+python3 scripts/evaluate_answers.py final_questions.xlsx --no-score --out storage/eval/final
+```
+
+Determinism: Apertus is called with `temperature = 0`; retrieval is
+deterministic for a fixed index. Gateway-side model updates can still change
+answers.
 
 ## License
 
 Creative Commons Attribution 4.0 (CC-BY-4.0). All HackApertus projects are open-sourced.
-
-## References

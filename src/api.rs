@@ -1,7 +1,16 @@
 use std::{sync::Arc, time::Instant};
 
-use axum::{Json, extract::State, http::StatusCode};
+use std::path::{Component, PathBuf};
+
+use axum::{
+    Json,
+    extract::{Path, Query, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use serde_json::json;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
 use uuid::Uuid;
 
 use crate::{
@@ -9,8 +18,10 @@ use crate::{
     cache::AnswerCache,
     config::Config,
     embedding::EmbeddingEngine,
+    messages::{Lang, Message, reply_language, text},
     models::{AnswerStatus, AskRequest, AskResponse, Citation, RetrievedChunk},
     qdrant::QdrantStore,
+    research::{PaperReport, Pledge, PledgeBoard, PledgeRequest, ResearchService},
 };
 
 #[derive(Clone)]
@@ -20,6 +31,7 @@ pub struct AppState {
     pub qdrant: QdrantStore,
     pub apertus: ApertusClient,
     pub cache: AnswerCache,
+    pub research: ResearchService,
 }
 
 #[derive(Debug)]
@@ -32,8 +44,131 @@ impl axum::response::IntoResponse for ApiError {
     }
 }
 
-pub async fn health() -> Json<serde_json::Value> {
-    Json(json!({ "status": "ok", "service": "sfs-product-assistant" }))
+pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "sfs-product-assistant",
+        "model": state.config.llm_name,
+        "collection": state.config.qdrant_collection,
+        "corpus_version": state.config.corpus_version,
+        "verifier_enabled": state.config.verifier_enabled,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PaperRequest {
+    pub paper: String,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// Paper Check: claims vs. cited works, funding disclosure, Bitcoin timestamp.
+pub async fn research_check(
+    State(state): State<AppState>,
+    Json(request): Json<PaperRequest>,
+) -> Result<Json<PaperReport>, ApiError> {
+    state
+        .research
+        .check(&request.paper, request.refresh)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+pub async fn research_pledges(
+    State(state): State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<PledgeBoard>, ApiError> {
+    let paper = query.get("paper").map(String::as_str).unwrap_or_default();
+    state
+        .research
+        .pledges(paper)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+pub async fn research_pledge(
+    State(state): State<AppState>,
+    Json(request): Json<PledgeRequest>,
+) -> Result<Json<Pledge>, ApiError> {
+    state
+        .research
+        .pledge(request)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+/// Downloads a detached OpenTimestamps proof (`.ots`).
+pub async fn research_proof(
+    State(state): State<AppState>,
+    Path(sha256): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(path) = state.research.proof_file(&sha256) else {
+        return (StatusCode::NOT_FOUND, "Proof not found.").into_response();
+    };
+    match ServeFile::new(path).oneshot(request).await {
+        Ok(response) => {
+            let mut response = response.into_response();
+            if let Ok(value) = format!(
+                "attachment; filename=\"{}\"",
+                if sha256.ends_with(".json") {
+                    sha256.clone()
+                } else {
+                    format!("{}.ots", sha256.trim_end_matches(".ots"))
+                }
+            )
+            .parse()
+            {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::CONTENT_DISPOSITION, value);
+            }
+            response
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "Proof not found.").into_response(),
+    }
+}
+
+fn research_error(error: anyhow::Error) -> ApiError {
+    tracing::warn!(error = %format!("{error:#}"), "research check failed");
+    ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}"))
+}
+
+/// Serves an original document by its corpus-relative path so the UI can open
+/// the cited page. Only plain relative paths inside `SFS_DOCS_DIR` resolve.
+pub async fn source_file(
+    State(state): State<AppState>,
+    Path(relative): Path<String>,
+    request: Request,
+) -> Response {
+    let not_found = || (StatusCode::NOT_FOUND, "Document not found.").into_response();
+    let Some(root) = state.config.docs_dir.as_ref() else {
+        return not_found();
+    };
+    let Some(path) = resolve_document(root, &relative) else {
+        return not_found();
+    };
+    match ServeFile::new(path).oneshot(request).await {
+        Ok(response) => response.into_response(),
+        Err(_) => not_found(),
+    }
+}
+
+fn resolve_document(root: &std::path::Path, relative: &str) -> Option<PathBuf> {
+    let relative = std::path::Path::new(relative);
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let path = root.join(relative).canonicalize().ok()?;
+    (path.starts_with(&root) && path.is_file()).then_some(path)
 }
 
 pub async fn ask(
@@ -57,17 +192,32 @@ async fn run_query(
 ) -> Result<AskResponse, ApiError> {
     let started = Instant::now();
     let question = request.question.trim();
+    let lang = reply_language(&request.language, question);
     if question.is_empty() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Введите вопрос.".to_string(),
+            text(lang, Message::EmptyQuestion).to_string(),
         ));
     }
     if question.chars().count() > 1200 {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Вопрос слишком длинный (максимум 1200 символов).".to_string(),
+            text(lang, Message::QuestionTooLong).to_string(),
         ));
+    }
+
+    if let Some(routed) = crate::router::route(question, lang) {
+        return Ok(AskResponse {
+            status: routed.status,
+            answer: routed.answer.to_string(),
+            citations: Vec::new(),
+            latency_ms: started.elapsed().as_millis(),
+            cached: false,
+            verifier_used: false,
+            corpus_version: state.config.corpus_version.clone(),
+            request_id: Uuid::new_v4().to_string(),
+            model: "rule".to_string(),
+        });
     }
 
     let mode = if compare || request.mode.eq_ignore_ascii_case("compare") {
@@ -91,24 +241,48 @@ async fn run_query(
 
     let query_embedding = state
         .embeddings
-        .embed_one(question.to_string())
+        .embed_query(question)
         .await
-        .map_err(internal_error)?;
-    let sources = state
+        .map_err(|error| internal_error(error, lang))?;
+    let candidates = state
         .qdrant
-        .search(&query_embedding, 8)
+        .search(
+            &query_embedding,
+            question,
+            if state.config.rerank_enabled {
+                RERANK_CANDIDATES
+            } else {
+                CONTEXT_SOURCES
+            },
+        )
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| internal_error(error, lang))?;
+    let sources = if state.config.rerank_enabled && candidates.len() > CONTEXT_SOURCES {
+        match state
+            .apertus
+            .rerank(question, &candidates, CONTEXT_SOURCES)
+            .await
+        {
+            Ok(sources) => sources,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "rerank failed; using search order");
+                candidates.into_iter().take(CONTEXT_SOURCES).collect()
+            }
+        }
+    } else {
+        candidates.into_iter().take(CONTEXT_SOURCES).collect()
+    };
     if sources.is_empty() {
         return Ok(AskResponse {
             status: AnswerStatus::NotInDocuments,
-            answer: "В индексированной документации не найдено подтверждений. Уточните название изделия, материал или условия применения.".to_string(),
+            answer: text(lang, Message::NoSources).to_string(),
             citations: Vec::new(),
             latency_ms: started.elapsed().as_millis(),
             cached: false,
             verifier_used: false,
             corpus_version: state.config.corpus_version.clone(),
             request_id: Uuid::new_v4().to_string(),
+            model: state.config.llm_name.clone(),
         });
     }
 
@@ -116,38 +290,46 @@ async fn run_query(
         .apertus
         .answer(question, &request.language, mode, &sources)
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| internal_error(error, lang))?;
     let mut status = map_status(&draft.status);
-    let allowed_aliases: Vec<String> = (1..=sources.len())
-        .map(|index| format!("S{index}"))
-        .collect();
-    let citations_valid = !draft.citation_ids.is_empty()
-        && draft
-            .citation_ids
-            .iter()
-            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id));
+    let check = check_citations(&draft.answer, &draft.citation_ids, sources.len());
+    let citation_ids = check.ids.clone();
+    let citations_valid = check.valid;
     let mut answer = draft.answer.clone();
     if matches!(&status, AnswerStatus::Answered) && !citations_valid {
         status = AnswerStatus::NeedsHumanReview;
-        answer = "Ответ не содержит проверяемых ссылок на найденные источники. Перед использованием проверьте документы вручную.".to_string();
+        answer = text(lang, Message::MissingCitations).to_string();
+    }
+    if check.unknown_marker {
+        status = AnswerStatus::NeedsHumanReview;
+        answer = text(lang, Message::UnknownSource).to_string();
     }
 
     let verifier_needed = state.config.verifier_enabled
         && citations_valid
-        && (mode == "compare" || contains_safety_terms(question) || sources.len() >= 5);
+        && (mode == "compare" || contains_safety_terms(question));
     let mut verifier_used = false;
-    if verifier_needed && matches!(&status, AnswerStatus::Answered) {
+    if verifier_needed
+        && matches!(
+            &status,
+            AnswerStatus::Answered | AnswerStatus::NeedsClarification
+        )
+    {
         verifier_used = true;
-        match state.apertus.verify(question, &draft, &sources).await {
+        let mut cited_draft = draft.clone();
+        cited_draft.citation_ids = citation_ids.clone();
+        match state.apertus.verify(question, &cited_draft, &sources).await {
             Ok(result) if result.passed => {}
             Ok(_) | Err(_) => {
                 status = AnswerStatus::NeedsHumanReview;
-                answer = "Ответ требует проверки специалистом: автоматическая перепроверка не подтвердила все утверждения по источникам.".to_string();
+                // Citations are valid here, so keep the cited draft visible
+                // behind an explicit warning instead of hiding it.
+                answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
             }
         }
     }
 
-    let citations = citations_for(&sources, &draft.citation_ids);
+    let citations = citations_for(&sources, &citation_ids);
     let response = AskResponse {
         status,
         answer,
@@ -157,6 +339,7 @@ async fn run_query(
         verifier_used,
         corpus_version: state.config.corpus_version.clone(),
         request_id: Uuid::new_v4().to_string(),
+        model: state.config.llm_name.clone(),
     };
 
     if matches!(&response.status, AnswerStatus::Answered) && !response.citations.is_empty() {
@@ -164,6 +347,70 @@ async fn run_query(
     }
     Ok(response)
 }
+
+struct CitationCheck {
+    /// Source aliases the answer relies on: the model's `citation_ids`, or the
+    /// inline `[S#]` markers when the model left that field empty.
+    ids: Vec<String>,
+    /// At least one citation, all citations resolve to retrieved sources, and
+    /// every inline marker is listed among the citations.
+    valid: bool,
+    /// An inline marker points at a source that was never retrieved.
+    unknown_marker: bool,
+}
+
+fn check_citations(answer: &str, citation_ids: &[String], source_count: usize) -> CitationCheck {
+    let known = |id: &String| {
+        id.strip_prefix('S')
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| (1..=source_count).contains(&n))
+            && !id[1..].starts_with('0')
+    };
+    let markers = extract_source_ids(answer);
+    let ids = if citation_ids.is_empty() {
+        markers.clone()
+    } else {
+        citation_ids.to_vec()
+    };
+    let valid = !ids.is_empty()
+        && ids.iter().all(known)
+        && markers.iter().all(|marker| ids.contains(marker));
+    let unknown_marker = markers.iter().any(|marker| !known(marker));
+    CitationCheck {
+        ids,
+        valid,
+        unknown_marker,
+    }
+}
+
+fn extract_source_ids(answer: &str) -> Vec<String> {
+    let bytes = answer.as_bytes();
+    let mut ids = Vec::new();
+    let mut index = 0;
+    while index + 3 < bytes.len() {
+        if bytes[index] != b'[' || bytes[index + 1] != b'S' {
+            index += 1;
+            continue;
+        }
+        let mut end = index + 2;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end > index + 2 && end < bytes.len() && bytes[end] == b']' {
+            let id = String::from_utf8_lossy(&bytes[index + 1..end]).to_string();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            index = end + 1;
+        } else {
+            index += 1;
+        }
+    }
+    ids
+}
+
+const CONTEXT_SOURCES: usize = 8;
+const RERANK_CANDIDATES: usize = 20;
 
 fn map_status(value: &str) -> AnswerStatus {
     match value.trim().to_ascii_lowercase().as_str() {
@@ -225,10 +472,68 @@ fn contains_safety_terms(question: &str) -> bool {
     .any(|term| q.contains(term))
 }
 
-fn internal_error(error: anyhow::Error) -> ApiError {
+fn internal_error(error: anyhow::Error, lang: Lang) -> ApiError {
     tracing::error!(error = %error, "request failed");
     ApiError(
         StatusCode::BAD_GATEWAY,
-        "Не удалось обработать запрос. Проверьте настройки API и индекс.".to_string(),
+        text(lang, Message::InternalError).to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_citations, extract_source_ids, resolve_document};
+
+    #[test]
+    fn serves_only_files_inside_the_documents_folder() {
+        let root = std::env::temp_dir().join(format!("sfs-docs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("Product Sheets")).unwrap();
+        std::fs::write(root.join("Product Sheets/a.pdf"), b"%PDF").unwrap();
+        std::fs::write(root.parent().unwrap().join("secret.txt"), b"x").unwrap();
+        assert!(resolve_document(&root, "Product Sheets/a.pdf").is_some());
+        assert!(resolve_document(&root, "../secret.txt").is_none());
+        assert!(resolve_document(&root, "/etc/passwd").is_none());
+        assert!(resolve_document(&root, "Product Sheets").is_none());
+        assert!(resolve_document(&root, "").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn accepts_answers_citing_retrieved_sources() {
+        let check = check_citations(
+            "Length 300 mm [S1], no. 2156413 [S2].",
+            &ids(&["S1", "S2"]),
+            8,
+        );
+        assert!(check.valid && !check.unknown_marker);
+    }
+
+    #[test]
+    fn falls_back_to_inline_markers() {
+        let check = check_citations("Pre-drill 12.5 mm boards [S3].", &[], 8);
+        assert_eq!(check.ids, vec!["S3"]);
+        assert!(check.valid);
+    }
+
+    #[test]
+    fn rejects_missing_unknown_or_unlisted_citations() {
+        assert!(!check_citations("No markers.", &[], 8).valid);
+        let unknown = check_citations("Fact [S9].", &ids(&["S9"]), 8);
+        assert!(!unknown.valid && unknown.unknown_marker);
+        assert!(!check_citations("Fact [S2].", &ids(&["S1"]), 8).valid);
+        assert!(!check_citations("Fact [S0].", &ids(&["S0"]), 8).valid);
+        assert!(!check_citations("Fact [S01].", &ids(&["S01"]), 8).valid);
+    }
+
+    #[test]
+    fn extracts_unique_inline_source_aliases_only() {
+        assert_eq!(
+            extract_source_ids("Fact [S1]. Another [S2], repeated [S1]; invalid [Sx] [S999x]."),
+            vec!["S1", "S2"]
+        );
+    }
 }
