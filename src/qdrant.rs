@@ -276,6 +276,12 @@ impl QdrantStore {
         } else {
             Vec::new()
         };
+        // Warranties, declarations of performance and certificates repeat
+        // product names on every page but rarely answer technical questions.
+        let wants_paperwork = asks_for_paperwork(question);
+        let code_points = prefer_technical(code_points, wants_paperwork);
+        let dense_points = prefer_technical(dense_points, wants_paperwork);
+        let sparse_points = prefer_technical(sparse_points, wants_paperwork);
 
         let mut seen = HashSet::new();
         let mut results = Vec::with_capacity(limit);
@@ -323,7 +329,9 @@ impl QdrantStore {
                 { "key": "title", "match": { "any": matched } }
             ]
         });
-        self.query_points(path, json!(query.dense), "dense", &filter, CODE_SLOTS)
+        // Fetch more than the reserved slots so product sheets can win over
+        // the many pages of declarations that share the product's name.
+        self.query_points(path, json!(query.dense), "dense", &filter, CODE_SLOTS * 4)
             .await
     }
 
@@ -413,6 +421,62 @@ impl QdrantStore {
 }
 
 const CODE_SLOTS: usize = 3;
+
+fn source_of(point: &Value) -> &str {
+    point
+        .pointer("/payload/source")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+fn is_paperwork(source: &str) -> bool {
+    let lower = source.to_lowercase();
+    [
+        "warranties/",
+        "dops/",
+        "fm coc",
+        "gutachten",
+        "declaration of performance",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn asks_for_paperwork(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    // Short abbreviations must match whole words ("eta" is inside "metallic").
+    words
+        .iter()
+        .any(|w| matches!(*w, "dop" | "dops" | "eta" | "fm" | "ce"))
+        || [
+            "warrant",
+            "garantie",
+            "gewährleist",
+            "declaration",
+            "leistungserklärung",
+            "certificat",
+            "zertifikat",
+            "approval",
+            "zulassung",
+            "gutachten",
+        ]
+        .iter()
+        .any(|term| words.iter().any(|w| w.starts_with(term)))
+}
+
+/// Moves paperwork behind technical documents, keeping each group's order.
+fn prefer_technical(points: Vec<Value>, keep_order: bool) -> Vec<Value> {
+    if keep_order {
+        return points;
+    }
+    let (paperwork, technical): (Vec<Value>, Vec<Value>) =
+        points.into_iter().partition(|p| is_paperwork(source_of(p)));
+    technical.into_iter().chain(paperwork).collect()
+}
 
 /// Product codes in a question: hyphenated tokens with letters and digits,
 /// such as "BS-6,1", "FI-R-20n" or "TIA-T25-6,3". Lengths after "×"/"x" are
@@ -543,6 +607,15 @@ mod tests {
         );
         assert!(product_codes("What is the difference between isofast and isotak?").is_empty());
         assert!(product_codes("Artikelnummer 1814780").is_empty());
+    }
+
+    #[test]
+    fn recognizes_paperwork_questions_by_whole_words() {
+        use super::asks_for_paperwork;
+        assert!(asks_for_paperwork("Gibt es eine ETA für die BS-6,1?"));
+        assert!(asks_for_paperwork("Which warranty applies to isotak?"));
+        assert!(!asks_for_paperwork("isofast is a full metallic system"));
+        assert!(!asks_for_paperwork("Welche Drehzahl für Holz?"));
     }
 
     #[test]

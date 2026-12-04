@@ -90,9 +90,14 @@ impl EmbeddingEngine {
     /// on queries (documents are embedded without one); the sparse vector is
     /// built from the bare question so exact product codes still match.
     pub async fn embed_query(&self, question: &str) -> Result<EmbeddingPair> {
-        let instructed = format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question}");
+        let terms = crate::glossary::expansions(question).join(" ");
+        let instructed = if terms.is_empty() {
+            format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question}")
+        } else {
+            format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question} ({terms})")
+        };
         let mut pair = self.embed_one(instructed).await?;
-        pair.sparse = lexical_vector(question);
+        pair.sparse = lexical_vector(&format!("{question} {terms}"));
         Ok(pair)
     }
 }

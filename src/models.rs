@@ -216,11 +216,83 @@ impl TableBlock {
     }
 }
 
+impl TableBlock {
+    /// Short form for the embedder and for Apertus: header rows as plain cell
+    /// text and each data row as "header = value" pairs, without the cell
+    /// coordinates and flags of [`TableBlock::as_context_text`].
+    pub fn compact_text(&self) -> String {
+        compact_table_text(&self.as_context_text())
+    }
+}
+
+/// Condenses the verbose table serialization (as stored in table chunks) to
+/// what carries meaning. Other text passes through unchanged.
+pub fn compact_table_text(text: &str) -> String {
+    let mut output = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("Signed row ") {
+            output.push(format!("Row {rest}"));
+        } else if line.starts_with("Header row ") || line.starts_with("Field labels ") {
+            let label = if line.starts_with("Header") {
+                "Header"
+            } else {
+                "Labels"
+            };
+            let cells = line
+                .split_once(": ")
+                .map(|(_, cells)| cell_texts(cells))
+                .unwrap_or_default();
+            if !cells.is_empty() {
+                output.push(format!("{label}: {}", cells.join(" | ")));
+            }
+        } else if line.starts_with("Data row ") {
+            // Its content is repeated, with headers, in the following signed row.
+        } else {
+            output.push(line.to_string());
+        }
+    }
+    output.join("\n")
+}
+
+/// "column 1 [column header]: Product; column 2: L mm" → ["Product", "L mm"].
+fn cell_texts(cells: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut rest = cells;
+    loop {
+        let next = ["; column ", "; columns "]
+            .iter()
+            .filter_map(|marker| rest.find(marker))
+            .min();
+        let (part, tail) = match next {
+            Some(index) => (&rest[..index], Some(&rest[index + 2..])),
+            None => (rest, None),
+        };
+        let value = part
+            .rsplit_once("]: ")
+            .map(|(_, value)| value)
+            .or_else(|| part.split_once(": ").map(|(_, value)| value))
+            .unwrap_or(part)
+            .trim();
+        if !value.is_empty() {
+            parts.push(value.to_string());
+        }
+        match tail {
+            Some(tail) => rest = tail,
+            None => return parts,
+        }
+    }
+}
+
 impl DocumentChunk {
     /// Text sent to the embedder: the document title gives short chunks the
-    /// product context (e.g. "BS-6.1_Product Sheet_EN") they otherwise lack.
+    /// product context (e.g. "BS-6.1_Product Sheet_EN") they otherwise lack,
+    /// and tables are condensed so cell markup does not drown their content.
     pub fn embedding_text(&self) -> String {
-        let text = self.retrieval_text();
+        let text = if self.table_blocks.is_empty() {
+            self.retrieval_text()
+        } else {
+            compact_table_text(&self.retrieval_text())
+        };
         if self.title.trim().is_empty() {
             text
         } else {

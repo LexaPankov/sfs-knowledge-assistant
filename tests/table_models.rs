@@ -69,3 +69,12 @@ fn cell(
         source_coordinate: None,
     }
 }
+
+#[test]
+fn compact_text_keeps_headers_and_signed_rows_only() {
+    let verbose = "Table location: Page 5\nTable: BS-6.1_Product Sheet\nHeader row 1: column 1 [column header]: Operating process; column 2 [column header]: Recommendation\nData row 2: column 1: Fixing; column 2: Timber: 300-700 rpm\nSigned row 2: Operating process = Fixing; Recommendation = Timber: 300-700 rpm";
+    assert_eq!(
+        sfs_product_assistant::models::compact_table_text(verbose),
+        "Table location: Page 5\nTable: BS-6.1_Product Sheet\nHeader: Operating process | Recommendation\nRow 2: Operating process = Fixing; Recommendation = Timber: 300-700 rpm"
+    );
+}
