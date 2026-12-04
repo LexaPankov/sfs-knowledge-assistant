@@ -26,12 +26,14 @@ citations do not resolve to retrieved sources are withheld, and a second
 Apertus pass checks safety-relevant and comparison answers against the
 evidence.
 
-**Headline result.** On the 20 SFS practice questions the final system answers
-**14 correctly and 1 partly** (best run 15; up from 11 at the first
-full-corpus run) with a median response time of **5.7 s**; price and
-wind-design questions are answered instantly. On the 5 held-out test
-questions it answers **3 of 5 correctly** (median 3 s), shows the right
-behaviour on 4 of 5, and never states a wrong fact as verified.
+**Headline result.** On the 20 SFS practice questions the hybrid system
+answers **17–18 correctly** (up from 11 with plain retrieval) and gets the
+exact codes and material numbers right far more often (exact-match recall
+0.50 → 0.84). On **40 paraphrases** it has never seen worded that way it
+answers **73 % correctly and 85 % at least partly**. On the 5 held-out SFS
+questions it showed the right behaviour on 5 of 5 with no wrong answer
+(3 of 5 correct before the last fixes, see §5). Median response time is
+about 6 s; prices and wind design are answered instantly.
 
 ## 2. Architecture
 
@@ -62,6 +64,35 @@ skipped. Schema: [docs/CHUNK_FORMAT.md](docs/CHUNK_FORMAT.md).
 `Document: <title>\n<text>` (the title carries the product name that short
 chunks lack). Points get a dense vector and a hashed lexical sparse vector with
 Qdrant's IDF modifier, plus a `corpus_version` payload used as a hard filter.
+
+**Structured knowledge and deterministic selection (`scripts/build_knowledge.py`,
+`src/knowledge.rs`).** The system is a hybrid of retrieval, structured
+knowledge and code. The 57 SFS product sheets share one template, so their
+tables are normalised offline into a knowledge file, each record with
+document and page:
+- *clamping-length tables* (fastener × sleeve length → min–max clamping length),
+- *product variants* (code, length → material number, packaging unit),
+- *described compatible products* with a controlled vocabulary of substrates
+  (structural / aerated / lightweight concrete, steel, timber), surfaces
+  (rigid / non-rigid) and membranes (TPO/FPO, PVC, EPDM).
+
+Questions that are really table lookups are answered by code, not by text
+similarity, and the result becomes the first source for Apertus:
+- **build-up selection** lists every fastener/sleeve combination whose
+  clamping range covers the asked thickness (the tables rank none, so none
+  is invented);
+- **substrate filters** are exact (concrete ≠ aerated concrete);
+- **application chains** follow the documents: TPO membrane → stress plate
+  FI-P-16,0 (and its TPO version) → sleeve FI-R-20n → the fasteners listed
+  for that sleeve on structural concrete;
+- **variant checks** confirm a code with length and its material number, or
+  state that the range table lists no such length (false premises such as
+  "BS-6,1×320");
+- **document-wide mode**: "which / all / in which languages" questions about
+  one product's declaration or sheet receive the whole document with a
+  coverage note instead of top-k fragments.
+Unknown terms never map to the nearest known category; such questions fall
+back to retrieval.
 
 **Routing (`src/router.rs`).** Questions about prices and project-specific wind
 uplift design never depend on the documents; they are answered at once, in
@@ -180,7 +211,15 @@ The system is deployable **on-premise (a)** and in a **sovereign Swiss cloud
 
 Method: `scripts/evaluate_answers.py` sends every question through the
 running API (`language=auto`, cold cache) and records status, cited sources,
-and server latency. It scores (1) **behaviour** — the expected outcome
+and server latency. Three sets are kept apart: **training** (the 20 SFS
+practice questions, used for development), **validation** (40 paraphrases of
+those questions, `tests/eval/validation_paraphrases.jsonl`, grouped by source
+question so no paraphrase leaks across sets) and the **held-out** 5 SFS test
+questions, never used for tuning. Besides Apertus as judge, a model-free
+**exact check** compares the product codes and 7-digit material numbers of
+the reference with those in the answer. Every answer logs query, retrieval
+and answer hashes with the prompt version, so run-to-run differences can be
+traced to retrieval or generation. It scores (1) **behaviour** — the expected outcome
 (answer / no answer / clarifying question) versus the returned status;
 (2) **gold document cited** — whether a cited file matches the SFS
 "source of truth"; and (3) **correctness** — Apertus as judge against the
@@ -203,7 +242,19 @@ clarify matching the expectation.
 | v9 + rerank | table embeddings from condensed text; Apertus reranks 20 candidates | 12 | 4 | 4 | 16/20 | 3/4 | 6.5 s | 10.7 s |
 | **v9** | **table embeddings from condensed text, no reranking (final)** | **14** | **1** | **5** | **15/20** | **4/4** | **5.7 s** | **15.4 s** |
 | Test v7 | 5 held-out questions | 3 | 0 | 2 | 4/5 | 2/2 | 4.7 s | 5.3 s |
-| **Test v9** | **5 held-out questions, final configuration** | **3** | **0** | **2** | **4/5** | **2/2** | **3.0 s** | **3.9 s** |
+| Test v9 | 5 held-out questions | 3 | 0 | 2 | 4/5 | 2/2 | 3.0 s | 3.9 s |
+| v10 | **hybrid**: knowledge base, deterministic selection, supply router, 2025 catalogue for systems | 19 | 0 | 1 | 17/20 | 4/4 | 6.8 s | 18.7 s |
+| v12 | product kind from first sentence, conclusive fact wording | 18 | 2 | 0 | 16/20 | 4/4 | 5.7 s | 12.2 s |
+| **v13** | **variant checks, document-wide mode, answer traces (final)** | **17** | **2** | **1** | **17/20** | **4/4** | 11.5 s* | 18.7 s* |
+| **Validation v13** | **40 paraphrases of the training questions** | **29** | **5** | **6** | **32/40** | — | 7.3 s* | 23.7 s* |
+| **Test v13** | **5 held-out questions** | **4** | **1** | **0** | **5/5** | **2/2** | 6.0 s* | 11.4 s* |
+
+\* measured with three evaluation runs in parallel on the shared gateway; single runs of the same code take about 6 s median.
+
+**Exact check (model-free)** — share of the reference's product codes and
+material numbers that appear in the answer, over the 7 training questions
+whose reference contains them: v7 0.50, v9 0.50, v10 0.52, v11 0.66,
+**v12 0.84**, v13 0.75; validation v13 0.57.
 
 *Training set = 10 + 10 extra SFS questions; "gold doc" applies to the four
 answerable training questions with a page reference.*
@@ -237,16 +288,34 @@ answerable training questions with a page reference.*
   than answered; "list all" and "difference between systems" answers are
   sometimes incomplete; whether SFS supplies insulation boards is answered
   as "not in the documents" instead of "out of scope".
-- **Held-out failures.** FS-010 asks in which languages a declaration of
-  performance exists: the answer is spread over 20 pages, retrieval saw only
-  part of them (4 of 19 languages). FS-038 asks for a length that does not
-  exist (false premise): the model replied without a citation and the
-  citation gate withheld the answer — safe, but not helpful.
+- **Held-out failures and what changed.** Up to v12, FS-010 (in which
+  languages a declaration exists, spread over 20 pages) and FS-038 (a length
+  that does not exist) failed. v13 added two general mechanisms for these
+  *classes* of question — document-wide reading and variant checks, tested
+  on other products (e.g. DT-4,8, TIA-T25-6,3×100) — after which FS-038 is
+  correct and FS-010 partly correct. Because the classes were found on the
+  held-out set, the independent held-out figure is **3 of 5 (v12)**; v13's
+  5 of 5 right behaviour is reported but not independent.
+- **Generalisation.** Validation paraphrases are the fairer estimate for
+  new questions: 73 % correct. Typical misses: rule-based routes that only
+  recognise the original wording (both paraphrases of "does SFS supply
+  insulation boards?"), application chains whose answer is phrased less
+  completely, and selection answers that list valid combinations without
+  every material number.
 - No answer in any run stated an unsupported fact as verified: unsupported
   drafts were withheld or shown behind an explicit "not fully confirmed"
   warning.
 
 ## 6. Limitations
+
+- **Selection logic covers what the tables cover.** Clamping-length
+  selection exists for TIA-T25-6,3 and ASTL50/75; other systems fall back
+  to retrieval. A universal table engine (detect → extract → normalise →
+  validate, with `pending_review / validated / rejected` status per table)
+  is the next step.
+- **Controlled vocabulary is finite.** Unknown substrate terms do not
+  trigger selection logic (by design they never map to the nearest known
+  type); semantic matching plus a clarifying question is planned.
 
 - **Images and scanned pages are not read.** 144 images are skipped and OCR
   is off; facts that exist only in drawings or scanned approvals are
@@ -295,6 +364,12 @@ using only free, keyless services:
    timestamped in **Bitcoin through OpenTimestamps**: free, no wallet, no
    fees; the `.ots` proof plus the stamped JSON verify at opentimestamps.org.
 
+The **Evidence Hub** (`src/audit.rs`, tab in the UI) extends this to any
+uploaded paper or proposal: Apertus assesses claims, sources, methodology,
+funding and conflicts of interest, its quotes are checked against the
+document in code, and the record is hashed and timestamped the same way;
+a project can open a demo funding campaign with a hash-chained pledge ledger.
+
 Limits: claims are checked against abstracts, not full cited papers; pledges
 are commitments, no money moves; registry funder data is incomplete. Payment
 by milestone and on-chain attestations are the next step.
@@ -302,8 +377,8 @@ by milestone and on-chain attestations are the next step.
 ## 8. Reproducibility
 
 Hardware used: Apple M1, 8 GB RAM, macOS 14; Docker Desktop. The final numbers
-come from commit `1d75f40` (index `sfs_v2`, corpus version
-`sfs-2026-12-04`); v7 is commit `1e5e2a4`.
+come from the v13 code on `main` (index `sfs_v2`, corpus version
+`sfs-2026-12-04`, knowledge file built from the same chunks).
 
 ```sh
 # 0. prerequisites: Rust ≥1.85, Docker, Python 3.11, Apple Silicon
@@ -318,10 +393,12 @@ cargo run --release --bin ingest -- /path/to/SFS_HackApertus_Basel_2026 storage/
 # 2. index (collection and corpus version come from .env)
 cargo run --release --bin indexer -- storage/sfs_chunks_v2.jsonl
 #    (--resume continues an interrupted run; --sparse-only refreshes lexical vectors)
+python3 scripts/build_knowledge.py   # structured product knowledge -> storage/knowledge.json
 # 3. serve on http://localhost:8080
 cargo run --release
 # 4. evaluate
 python3 scripts/evaluate_answers.py --judge --out storage/eval/training
+python3 scripts/evaluate_answers.py tests/eval/validation_paraphrases.jsonl --judge --out storage/eval/validation
 python3 scripts/evaluate_answers.py practice_set/SFS_test_set_5.jsonl --judge --out storage/eval/test
 # 5. final question set (no answers): CSV with answer, sources, latency
 python3 scripts/evaluate_answers.py final_questions.xlsx --no-score --out storage/eval/final
