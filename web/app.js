@@ -66,7 +66,7 @@ function render(data) {
   const pill = document.querySelector('#status-pill');
   pill.className = `status-pill ${tone}`;
   pill.textContent = label;
-  document.querySelector('#answer').textContent = data.answer || '';
+  renderAnswer(document.querySelector('#answer'), data.answer || '');
   const meta = [`${data.latency_ms ?? 0} ms`, data.cached ? 'cached' : '', data.verifier_used ? 'checked' : ''].filter(Boolean).join(' · ');
   document.querySelector('#result-meta').textContent = meta;
   const sources = Array.isArray(data.citations) ? data.citations : [];
@@ -75,9 +75,16 @@ function render(data) {
   container.replaceChildren(...sources.map(source => {
     const card = document.createElement('article');
     card.className = 'source';
+    if (source.id) card.id = `source-${source.id}`;
     const title = document.createElement('div');
     title.className = 'source-title';
-    title.textContent = `${source.id || ''} ${source.title || source.source || 'Document'}`;
+    if (source.id) {
+      const badge = document.createElement('span');
+      badge.className = 'source-id';
+      badge.textContent = source.id;
+      title.append(badge);
+    }
+    title.append(source.title || source.source || 'Document');
     const location = document.createElement('div');
     location.className = 'source-loc';
     location.textContent = [source.source, source.location].filter(Boolean).join(' · ');
@@ -88,4 +95,28 @@ function render(data) {
     return card;
   }));
   document.querySelector('#sources-wrap').hidden = sources.length === 0;
+}
+
+// Turns inline [S1] markers into links to the matching source card. Model text
+// is only ever inserted as text nodes.
+function renderAnswer(target, text) {
+  const parts = text.split(/(\[S\d+\])/);
+  target.replaceChildren(...parts.map(part => {
+    const match = part.match(/^\[(S\d+)\]$/);
+    if (!match) return document.createTextNode(part);
+    const link = document.createElement('a');
+    link.className = 'cite';
+    link.href = `#source-${match[1]}`;
+    link.textContent = match[1];
+    link.addEventListener('click', event => {
+      const card = document.getElementById(`source-${match[1]}`);
+      if (!card) return;
+      event.preventDefault();
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      card.classList.remove('flash');
+      void card.offsetWidth;
+      card.classList.add('flash');
+    });
+    return link;
+  }));
 }
