@@ -1,7 +1,16 @@
 use std::{sync::Arc, time::Instant};
 
-use axum::{Json, extract::State, http::StatusCode};
+use std::path::{Component, PathBuf};
+
+use axum::{
+    Json,
+    extract::{Path, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use serde_json::json;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
 use uuid::Uuid;
 
 use crate::{
@@ -42,6 +51,40 @@ pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "corpus_version": state.config.corpus_version,
         "verifier_enabled": state.config.verifier_enabled,
     }))
+}
+
+/// Serves an original document by its corpus-relative path so the UI can open
+/// the cited page. Only plain relative paths inside `SFS_DOCS_DIR` resolve.
+pub async fn source_file(
+    State(state): State<AppState>,
+    Path(relative): Path<String>,
+    request: Request,
+) -> Response {
+    let not_found = || (StatusCode::NOT_FOUND, "Document not found.").into_response();
+    let Some(root) = state.config.docs_dir.as_ref() else {
+        return not_found();
+    };
+    let Some(path) = resolve_document(root, &relative) else {
+        return not_found();
+    };
+    match ServeFile::new(path).oneshot(request).await {
+        Ok(response) => response.into_response(),
+        Err(_) => not_found(),
+    }
+}
+
+fn resolve_document(root: &std::path::Path, relative: &str) -> Option<PathBuf> {
+    let relative = std::path::Path::new(relative);
+    if relative.as_os_str().is_empty()
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let path = root.join(relative).canonicalize().ok()?;
+    (path.starts_with(&root) && path.is_file()).then_some(path)
 }
 
 pub async fn ask(
@@ -118,6 +161,7 @@ async fn run_query(
             verifier_used: false,
             corpus_version: state.config.corpus_version.clone(),
             request_id: Uuid::new_v4().to_string(),
+            model: state.config.llm_name.clone(),
         });
     }
 
@@ -174,6 +218,7 @@ async fn run_query(
         verifier_used,
         corpus_version: state.config.corpus_version.clone(),
         request_id: Uuid::new_v4().to_string(),
+        model: state.config.llm_name.clone(),
     };
 
     if matches!(&response.status, AnswerStatus::Answered) && !response.citations.is_empty() {
@@ -313,7 +358,21 @@ fn internal_error(error: anyhow::Error, lang: Lang) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_citations, extract_source_ids};
+    use super::{check_citations, extract_source_ids, resolve_document};
+
+    #[test]
+    fn serves_only_files_inside_the_documents_folder() {
+        let root = std::env::temp_dir().join(format!("sfs-docs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("Product Sheets")).unwrap();
+        std::fs::write(root.join("Product Sheets/a.pdf"), b"%PDF").unwrap();
+        std::fs::write(root.parent().unwrap().join("secret.txt"), b"x").unwrap();
+        assert!(resolve_document(&root, "Product Sheets/a.pdf").is_some());
+        assert!(resolve_document(&root, "../secret.txt").is_none());
+        assert!(resolve_document(&root, "/etc/passwd").is_none());
+        assert!(resolve_document(&root, "Product Sheets").is_none());
+        assert!(resolve_document(&root, "").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| v.to_string()).collect()

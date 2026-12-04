@@ -293,6 +293,8 @@ pub struct AskResponse {
     pub verifier_used: bool,
     pub corpus_version: String,
     pub request_id: String,
+    #[serde(default)]
+    pub model: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

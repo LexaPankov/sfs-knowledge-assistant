@@ -12,6 +12,9 @@ pub struct Config {
     pub corpus_version: String,
     pub port: u16,
     pub verifier_enabled: bool,
+    /// Original documents, served read-only so the UI can open a cited page.
+    pub docs_dir: Option<std::path::PathBuf>,
+    pub web_dir: std::path::PathBuf,
 }
 
 impl Config {
@@ -44,6 +47,18 @@ impl Config {
                 .unwrap_or_else(|_| "true".to_string())
                 .parse()
                 .unwrap_or(true),
+            docs_dir: env::var_os("SFS_DOCS_DIR")
+                .filter(|value| !value.is_empty())
+                .map(Into::into),
+            web_dir: env::var_os("WEB_DIR").map(Into::into).unwrap_or_else(|| {
+                // Prefer the React build when present; fall back to the plain UI.
+                let built = std::path::PathBuf::from("apps/web/dist");
+                if built.join("index.html").is_file() {
+                    built
+                } else {
+                    "web".into()
+                }
+            }),
         })
     }
 }
