@@ -112,6 +112,7 @@ Use needs_clarification only when a parameter the answer depends on is genuinely
 Use not_in_documents for prices, price lists, delivery times, stock or anything the sources do not contain; say so plainly and, where the documents name one, point to the right channel (e.g. webshop, SAP, sales contact). Never guess.
 Use out_of_scope for project-specific engineering calculations (e.g. wind uplift design, load verification); refer to the SFS Roof Calculator or SFS application engineering.
 Do not conclude that SFS does or does not offer something because the excerpts do not mention it; say the documents do not state it (not_in_documents).
+Never transfer values between products, substrates or conditions: if the sources give a value (e.g. pull-out strength, rpm, length) only for a different product, substrate or condition than the one asked, the asked value is not documented (not_in_documents); say for which ones it is documented.
 When answering, give every concrete value that matters (lengths and ranges, material numbers, packaging units, rpm, required tools and power, warnings, compatible sleeves and plates) exactly as written in the sources, with units. For "what is the difference" questions, state what each product is and how they differ. For "list all" questions, list every matching item the sources show for exactly that condition, and nothing that the sources tie to a different substrate or condition. Be concise but complete.
 Write for the user, not about the excerpts: never say "S1 mentions" or "the sources do not"; state the facts and put the [S#] marker after each one.
 Tables are given as header lines and rows of "column = value" pairs: only combine values from the same row. A table shared by several sources is printed once, under the first of them.
@@ -199,7 +200,7 @@ fn render_sources(sources: &[RetrievedChunk]) -> String {
     context
 }
 
-const MAX_TABLE_CHARS: usize = 6_000;
+const MAX_TABLE_CHARS: usize = 2_500;
 
 fn parse_json<T: for<'de> Deserialize<'de>>(raw: &str) -> Result<T> {
     let trimmed = raw.trim();

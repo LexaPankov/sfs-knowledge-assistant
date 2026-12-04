@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 use crate::{
     config::Config,
     embedding::{EmbeddingPair, SparseVector},
-    models::{DocumentChunk, RetrievedChunk},
+    models::{DocumentChunk, RetrievedChunk, compact_table_text},
 };
 
 #[derive(Clone)]
@@ -285,6 +285,34 @@ impl QdrantStore {
 
         let mut seen = HashSet::new();
         let mut results = Vec::with_capacity(limit);
+
+        // A product named in the question: give the model its whole product
+        // sheet as one source instead of scattered fragments of it.
+        let mut limit = limit;
+        if let Some(sheet) = code_points
+            .iter()
+            .map(source_of)
+            .find(|source| source.to_lowercase().contains("product sheet"))
+        {
+            if let Some(document) = self.whole_document(sheet).await? {
+                seen.insert(format!("doc:{sheet}"));
+                results.push(document);
+                limit = limit.saturating_sub(2).max(results.len());
+            }
+        }
+        let skip_source: Option<String> = results.first().map(|doc| doc.source.clone());
+        let keep = |points: &[Value]| -> Vec<Value> {
+            points
+                .iter()
+                .filter(|p| Some(source_of(p)) != skip_source.as_deref())
+                .cloned()
+                .collect()
+        };
+        let (code_points, dense_points, sparse_points) = (
+            keep(&code_points),
+            keep(&dense_points),
+            keep(&sparse_points),
+        );
         append_unique(&mut results, &mut seen, &code_points, CODE_SLOTS.min(limit));
         if dense_slots > 0 {
             append_unique(&mut results, &mut seen, &dense_points, dense_slots);
@@ -333,6 +361,98 @@ impl QdrantStore {
         // the many pages of declarations that share the product's name.
         self.query_points(path, json!(query.dense), "dense", &filter, CODE_SLOTS * 4)
             .await
+    }
+
+    /// All chunks of one document in page order, condensed into a single
+    /// source. `None` when the document is too large to pass whole.
+    async fn whole_document(&self, source: &str) -> Result<Option<RetrievedChunk>> {
+        let path = format!("/collections/{}/points/scroll", self.collection);
+        let body = json!({
+            "limit": 400,
+            "with_payload": ["text", "location", "chunk_id", "title", "language", "source"],
+            "with_vector": false,
+            "filter": { "must": [
+                { "key": "corpus_version", "match": { "value": self.corpus_version } },
+                { "key": "source", "match": { "value": source } }
+            ] }
+        });
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .json(&body)
+            .send()
+            .await
+            .context("reading a whole document from Qdrant")?;
+        if !response.status().is_success() {
+            bail!(
+                "Qdrant scroll failed: {}",
+                response.text().await.unwrap_or_default()
+            );
+        }
+        let value: Value = response.json().await?;
+        let mut parts: Vec<(usize, String, String)> = value
+            .pointer("/result/points")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|point| {
+                let payload = point.get("payload")?;
+                let location = payload.get("location")?.as_str()?.to_string();
+                let text = payload.get("text")?.as_str()?;
+                let chunk_id = payload
+                    .get("chunk_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Some((
+                    first_page(&location),
+                    format!("{chunk_id}"),
+                    format!("[{location}]\n{}", compact_table_text(text)),
+                ))
+            })
+            .collect();
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        parts.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let text = parts
+            .iter()
+            .map(|(_, _, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if text.len() > MAX_DOCUMENT_CHARS {
+            return Ok(None);
+        }
+        let pages: Vec<usize> = parts
+            .iter()
+            .map(|(page, _, _)| *page)
+            .filter(|p| *p > 0)
+            .collect();
+        let location = match (pages.iter().min(), pages.iter().max()) {
+            (Some(first), Some(last)) if first != last => format!("Pages {first}-{last}"),
+            (Some(page), _) => format!("Page {page}"),
+            _ => "Whole document".to_string(),
+        };
+        let first = value
+            .pointer("/result/points/0/payload")
+            .cloned()
+            .unwrap_or(Value::Null);
+        Ok(Some(RetrievedChunk {
+            id: format!("doc:{source}"),
+            text,
+            source: source.to_string(),
+            title: first
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            location,
+            language: first
+                .get("language")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            score: 1.0,
+            table_blocks: Vec::new(),
+        }))
     }
 
     async fn load_titles(&self) -> Result<Vec<String>> {
@@ -421,6 +541,17 @@ impl QdrantStore {
 }
 
 const CODE_SLOTS: usize = 3;
+const MAX_DOCUMENT_CHARS: usize = 14_000;
+
+/// "Page 5, table rows 2-8" → 5; 0 when there is no page.
+fn first_page(location: &str) -> usize {
+    location
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|part| !part.is_empty())
+        .and_then(|part| part.parse().ok())
+        .filter(|_| location.to_lowercase().starts_with("page"))
+        .unwrap_or(0)
+}
 
 fn source_of(point: &Value) -> &str {
     point

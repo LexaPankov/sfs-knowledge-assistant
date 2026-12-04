@@ -206,6 +206,20 @@ async fn run_query(
         ));
     }
 
+    if let Some(routed) = crate::router::route(question, lang) {
+        return Ok(AskResponse {
+            status: routed.status,
+            answer: routed.answer.to_string(),
+            citations: Vec::new(),
+            latency_ms: started.elapsed().as_millis(),
+            cached: false,
+            verifier_used: false,
+            corpus_version: state.config.corpus_version.clone(),
+            request_id: Uuid::new_v4().to_string(),
+            model: "rule".to_string(),
+        });
+    }
+
     let mode = if compare || request.mode.eq_ignore_ascii_case("compare") {
         "compare"
     } else {

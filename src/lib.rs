@@ -8,4 +8,5 @@ pub mod messages;
 pub mod models;
 pub mod qdrant;
 pub mod research;
+pub mod router;
 pub mod timestamp;
