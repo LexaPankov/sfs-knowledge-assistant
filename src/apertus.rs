@@ -246,8 +246,16 @@ fn render_sources(sources: &[RetrievedChunk]) -> String {
             }
             let full = table.compact_text();
             if full.len() > MAX_TABLE_CHARS {
-                // Huge catalogue tables: the matching rows carry the answer.
+                // Huge tables: the matching rows carry the answer, plus an
+                // overview over all rows for "which values exist" questions.
                 rows_needed = true;
+                if !printed.iter().any(|(id, _)| id == &table.id) {
+                    let overview = table.overview();
+                    if !overview.is_empty() {
+                        printed.push((table.id.clone(), alias));
+                        body.push_str(&format!("{overview}\n"));
+                    }
+                }
             } else {
                 printed.push((table.id.clone(), alias));
                 body.push_str(&format!("Full table:\n{full}\n"));

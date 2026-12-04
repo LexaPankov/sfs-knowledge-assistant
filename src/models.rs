@@ -217,6 +217,92 @@ impl TableBlock {
 }
 
 impl TableBlock {
+    /// Overview of a large table computed over all of its rows: for each
+    /// group of the first column, the distinct values of every column with
+    /// few distinct values (e.g. "PVC: thickness 1.2, 1.5, 1.6, 1.8").
+    /// Lets the model answer "which values exist" questions that a few
+    /// retrieved rows cannot.
+    pub fn overview(&self) -> String {
+        use std::collections::{BTreeMap, BTreeSet};
+        let header_end = self
+            .cells
+            .iter()
+            .filter(|c| c.column_header)
+            .map(|c| c.row)
+            .max();
+        let mut names: BTreeMap<usize, String> = BTreeMap::new();
+        for cell in self.cells.iter().filter(|c| c.column_header) {
+            names
+                .entry(cell.column)
+                .and_modify(|n| n.push_str(&format!(" / {}", cell.text.trim())))
+                .or_insert_with(|| cell.text.trim().to_string());
+        }
+        let mut rows: BTreeMap<usize, BTreeMap<usize, String>> = BTreeMap::new();
+        for cell in &self.cells {
+            if header_end.is_some_and(|end| cell.row <= end) || cell.text.trim().is_empty() {
+                continue;
+            }
+            rows.entry(cell.row)
+                .or_default()
+                .insert(cell.column, cell.text.trim().to_string());
+        }
+        let Some(&group_column) = rows.values().flat_map(|r| r.keys()).min() else {
+            return String::new();
+        };
+        let mut groups: BTreeMap<String, BTreeMap<usize, BTreeSet<String>>> = BTreeMap::new();
+        for row in rows.values() {
+            let Some(group) = row.get(&group_column) else {
+                continue;
+            };
+            if group.len() > 40 {
+                continue;
+            }
+            for (column, value) in row {
+                if *column != group_column && value.len() <= 40 {
+                    groups
+                        .entry(group.clone())
+                        .or_default()
+                        .entry(*column)
+                        .or_default()
+                        .insert(value.clone());
+                }
+            }
+        }
+        if groups.is_empty() || groups.len() > 12 {
+            return String::new();
+        }
+        let mut out = format!(
+            "Overview of all {} rows, grouped by first column:",
+            rows.len()
+        );
+        for (group, columns) in &groups {
+            let parts: Vec<String> = columns
+                .iter()
+                .filter(|(_, values)| values.len() >= 2 && values.len() <= 12)
+                .map(|(column, values)| {
+                    let name = names
+                        .get(column)
+                        .cloned()
+                        .unwrap_or_else(|| format!("column {}", column + 1));
+                    format!(
+                        "{name}: {}",
+                        values.iter().cloned().collect::<Vec<_>>().join(", ")
+                    )
+                })
+                .collect();
+            if !parts.is_empty() {
+                out.push_str(&format!(
+                    "\n- {group} ({} rows): {}",
+                    rows.values()
+                        .filter(|r| r.get(&group_column) == Some(group))
+                        .count(),
+                    parts.join("; ")
+                ));
+            }
+        }
+        out
+    }
+
     /// Short form for the embedder and for Apertus: header rows as plain cell
     /// text and each data row as "header = value" pairs, without the cell
     /// coordinates and flags of [`TableBlock::as_context_text`].

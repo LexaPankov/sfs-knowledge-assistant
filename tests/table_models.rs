@@ -78,3 +78,47 @@ fn compact_text_keeps_headers_and_signed_rows_only() {
         "Table location: Page 5\nTable: BS-6.1_Product Sheet\nHeader: Operating process | Recommendation\nRow 2: Operating process = Fixing; Recommendation = Timber: 300-700 rpm"
     );
 }
+
+#[test]
+fn overview_lists_all_values_per_group() {
+    use sfs_product_assistant::models::{TableBlock, TableCell};
+    let mut cells = Vec::new();
+    let rows = [
+        ["Type", "Membrane", "Thickness"],
+        ["PVC", "A 1,5", "1.5"],
+        ["PVC", "B 1,8", "1.8"],
+        ["PVC", "C 1,2", "1.2"],
+        ["TPO", "D 1,5", "1.5"],
+        ["TPO", "E 2,0", "2.0"],
+    ];
+    for (r, row) in rows.iter().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            cells.push(TableCell {
+                row: r,
+                column: c,
+                row_span: 1,
+                column_span: 1,
+                text: text.to_string(),
+                row_header: false,
+                column_header: r == 0,
+                source_coordinate: None,
+            });
+        }
+    }
+    let table = TableBlock {
+        id: "t".into(),
+        caption: String::new(),
+        location: String::new(),
+        provenance: None,
+        cells,
+    };
+    let overview = table.overview();
+    assert!(
+        overview.contains("- PVC (3 rows):") && overview.contains("Thickness: 1.2, 1.5, 1.8"),
+        "{overview}"
+    );
+    assert!(
+        overview.contains("- TPO (2 rows):") && overview.contains("Thickness: 1.5, 2.0"),
+        "{overview}"
+    );
+}
