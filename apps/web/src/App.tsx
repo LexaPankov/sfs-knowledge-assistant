@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ask, getHealth, USE_MOCK } from "./api/client";
 import type { Final, Health, Source, Stage } from "./api/types";
 import { AnswerCard } from "./components/AnswerCard";
+import { PaperCheck } from "./components/PaperCheck";
 import { SourcesPanel } from "./components/SourcesPanel";
 
 export interface Turn {
@@ -30,6 +31,7 @@ export default function App() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState<Health>();
+  const [view, setView] = useState<"docs" | "papers">("docs");
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -88,8 +90,16 @@ export default function App() {
             <p className="text-xs text-slate-500">Answers from SFS technical documentation · DE · EN · FR · IT</p>
           </div>
         </button>
+        <nav className="flex rounded-lg bg-slate-100 p-1 text-sm" aria-label="Mode">
+          {([["docs", "SFS product docs"], ["papers", "Paper Check"]] as const).map(([key, label]) => (
+            <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key}
+              className={`rounded-md px-3 py-1 font-medium ${view === key ? "bg-white text-teal-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+              {label}
+            </button>
+          ))}
+        </nav>
         <div className="flex items-center gap-2 text-xs text-slate-500">
-          {turns.length > 0 && (
+          {view === "docs" && turns.length > 0 && (
             <button type="button" onClick={reset} className="mr-2 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
               <RotateCcw className="h-3.5 w-3.5" /> New session
             </button>
@@ -101,6 +111,7 @@ export default function App() {
         </div>
       </header>
 
+      {view === "papers" ? <PaperCheck /> : (
       <div className="flex min-h-0 flex-1">
         {/* left: conversation */}
         <main className="flex min-w-0 flex-1 flex-col">
@@ -181,6 +192,7 @@ export default function App() {
           />
         </aside>
       </div>
+      )}
     </div>
   );
 }

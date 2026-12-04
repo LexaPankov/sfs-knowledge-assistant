@@ -21,13 +21,14 @@ async fn main() -> Result<()> {
     dotenv().ok();
     let args: Vec<String> = env::args().skip(1).collect();
     let sparse_only = args.iter().any(|arg| arg == "--sparse-only");
+    let resume = args.iter().any(|arg| arg == "--resume");
     let input = args
         .iter()
         .find(|arg| !arg.starts_with("--"))
         .cloned()
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "usage: cargo run --bin indexer -- <normalized-chunks.jsonl> [--sparse-only]"
+                "usage: cargo run --bin indexer -- <normalized-chunks.jsonl> [--resume | --sparse-only]"
             )
         })?;
     let config = Config::from_env()?;
@@ -90,6 +91,16 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     store.ensure_collection().await?;
+    if resume {
+        let existing = store.existing_ids().await?;
+        let before = chunks.len();
+        chunks.retain(|chunk| !existing.contains(&store.point_key(chunk)));
+        println!(
+            "Resuming: {} already indexed, {} to go",
+            before - chunks.len(),
+            chunks.len()
+        );
+    }
     let embedder = EmbeddingEngine::new(&config.embedding_url)?;
     let total = chunks.len();
     let batch_size = 64;

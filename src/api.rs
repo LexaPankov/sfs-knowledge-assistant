@@ -106,13 +106,22 @@ pub async fn research_proof(
     Path(sha256): Path<String>,
     request: Request,
 ) -> Response {
-    let Some(path) = state.research.proof_file(sha256.trim_end_matches(".ots")) else {
+    let Some(path) = state.research.proof_file(&sha256) else {
         return (StatusCode::NOT_FOUND, "Proof not found.").into_response();
     };
     match ServeFile::new(path).oneshot(request).await {
         Ok(response) => {
             let mut response = response.into_response();
-            if let Ok(value) = format!("attachment; filename=\"{sha256}.ots\"").parse() {
+            if let Ok(value) = format!(
+                "attachment; filename=\"{}\"",
+                if sha256.ends_with(".json") {
+                    sha256.clone()
+                } else {
+                    format!("{}.ots", sha256.trim_end_matches(".ots"))
+                }
+            )
+            .parse()
+            {
                 response
                     .headers_mut()
                     .insert(axum::http::header::CONTENT_DISPOSITION, value);

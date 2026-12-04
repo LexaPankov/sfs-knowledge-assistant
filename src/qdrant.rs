@@ -150,6 +150,50 @@ impl QdrantStore {
         )
     }
 
+    /// IDs of every point already stored, used to resume an interrupted run.
+    pub async fn existing_ids(&self) -> Result<HashSet<String>> {
+        let path = format!("/collections/{}/points/scroll", self.collection);
+        let mut ids = HashSet::new();
+        let mut offset = Value::Null;
+        loop {
+            let body = json!({ "limit": 5000, "offset": offset, "with_payload": false, "with_vector": false });
+            let response = self
+                .request(reqwest::Method::POST, &path)
+                .json(&body)
+                .send()
+                .await
+                .context("listing Qdrant points")?;
+            if !response.status().is_success() {
+                bail!(
+                    "Qdrant scroll failed: {}",
+                    response.text().await.unwrap_or_default()
+                );
+            }
+            let value: Value = response.json().await?;
+            for point in value
+                .pointer("/result/points")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = point.get("id").and_then(Value::as_str) {
+                    ids.insert(id.to_string());
+                }
+            }
+            offset = value
+                .pointer("/result/next_page_offset")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if offset.is_null() {
+                return Ok(ids);
+            }
+        }
+    }
+
+    pub fn point_key(&self, chunk: &DocumentChunk) -> String {
+        self.point_id(chunk).to_string()
+    }
+
     /// Replaces only the sparse vectors of already indexed chunks, e.g. after a
     /// tokenizer change, without recomputing dense embeddings.
     pub async fn update_sparse(
