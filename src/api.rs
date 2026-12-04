@@ -96,7 +96,7 @@ async fn run_query(
         .map_err(internal_error)?;
     let sources = state
         .qdrant
-        .search(&query_embedding, 6)
+        .search(&query_embedding, 8)
         .await
         .map_err(internal_error)?;
     if sources.is_empty() {

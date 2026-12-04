@@ -1,0 +1,12 @@
+# Optional local Apple Silicon embedding sidecar.
+# mlx-embeddings is GPL-3.0; the separately licensed sidecar runs over HTTP.
+mlx-embeddings==0.1.0
+mlx==0.32.5
+mlx-vlm==0.8.3
+transformers==5.26.0
+sentencepiece==0.2.3
+requests==2.34.2
+safetensors==0.8.0
+huggingface_hub==2.5.0
+numpy==2.4.6
+pillow==13.0.0

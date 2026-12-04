@@ -7,6 +7,7 @@
 /target/
 /storage/
 /data/
+/.models/
 /*.log
 
 # Model weights and checkpoints — do not commit these

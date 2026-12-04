@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 use crate::{
     config::Config,
@@ -61,7 +62,7 @@ impl QdrantStore {
                 "dense": { "size": 1024, "distance": "Cosine" }
             },
             "sparse_vectors": {
-                "sparse": {}
+                "sparse": { "modifier": "idf" }
             }
         });
         let response = self
@@ -111,7 +112,8 @@ impl QdrantStore {
                     },
                     "payload": {
                         "chunk_id": chunk.id,
-                        "text": chunk.text,
+                        "text": chunk.retrieval_text(),
+                        "table_blocks": chunk.table_blocks,
                         "source": chunk.source,
                         "title": chunk.title,
                         "location": chunk.location,
@@ -144,86 +146,132 @@ impl QdrantStore {
         let filter = json!({
             "must": [{ "key": "corpus_version", "match": { "value": self.corpus_version } }]
         });
+        let candidate_limit = limit.max(32);
+        let dense_points = self
+            .query_points(&path, json!(query.dense), "dense", &filter, candidate_limit)
+            .await?;
+        let sparse_points = self
+            .query_points(
+                &path,
+                json!({ "indices": query.sparse.indices, "values": query.sparse.values }),
+                "sparse",
+                &filter,
+                candidate_limit,
+            )
+            .await?;
+
+        // Keep the semantic ranking intact, while reserving a small number of
+        // slots for exact lexical matches such as product codes and standards.
+        let dense_slots = (limit * 3 / 4).max(1).min(limit);
+        let sparse_slots = limit.saturating_sub(dense_slots);
+        let mut seen = HashSet::new();
+        let mut results = Vec::with_capacity(limit);
+        append_unique(&mut results, &mut seen, &dense_points, dense_slots);
+        append_unique(&mut results, &mut seen, &sparse_points, sparse_slots);
+        append_unique(&mut results, &mut seen, &dense_points, limit);
+        append_unique(&mut results, &mut seen, &sparse_points, limit);
+        results.truncate(limit);
+        for (rank, chunk) in results.iter_mut().enumerate() {
+            chunk.score = 1.0 / (rank as f32 + 1.0);
+        }
+        Ok(results)
+    }
+
+    async fn query_points(
+        &self,
+        path: &str,
+        query: Value,
+        using: &str,
+        filter: &Value,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
         let body = json!({
-            "prefetch": [
-                {
-                    "query": query.dense,
-                    "using": "dense",
-                    "filter": filter,
-                    "limit": 24
-                },
-                {
-                    "query": {
-                        "indices": query.sparse.indices,
-                        "values": query.sparse.values
-                    },
-                    "using": "sparse",
-                    "filter": filter,
-                    "limit": 24
-                }
-            ],
-            "query": { "fusion": "rrf" },
+            "query": query,
+            "using": using,
+            "filter": filter,
             "limit": limit,
             "with_payload": true,
             "with_vectors": false
         });
         let response = self
-            .request(reqwest::Method::POST, &path)
+            .request(reqwest::Method::POST, path)
             .json(&body)
             .send()
             .await
             .context("querying Qdrant")?;
         if !response.status().is_success() {
             bail!(
-                "Qdrant search failed: {}",
+                "Qdrant {using} search failed: {}",
                 response.text().await.unwrap_or_default()
             );
         }
         let value: Value = response.json().await.context("decoding Qdrant response")?;
-        let points = value
+        Ok(value
             .pointer("/result/points")
             .and_then(Value::as_array)
             .or_else(|| value.pointer("/result").and_then(Value::as_array))
             .cloned()
-            .unwrap_or_default();
-
-        Ok(points
-            .into_iter()
-            .filter_map(|point| {
-                let payload = point.get("payload")?;
-                let text = payload.get("text")?.as_str()?.to_string();
-                let score = point.get("score").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                Some(RetrievedChunk {
-                    id: payload
-                        .get("chunk_id")
-                        .and_then(Value::as_str)
-                        .or_else(|| point.get("id").and_then(Value::as_str))
-                        .unwrap_or_default()
-                        .to_string(),
-                    source: payload
-                        .get("source")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Unknown source")
-                        .to_string(),
-                    title: payload
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    location: payload
-                        .get("location")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Location unavailable")
-                        .to_string(),
-                    language: payload
-                        .get("language")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    text,
-                    score,
-                })
-            })
-            .collect())
+            .unwrap_or_default())
     }
+}
+
+fn append_unique(
+    results: &mut Vec<RetrievedChunk>,
+    seen: &mut HashSet<String>,
+    points: &[Value],
+    slots: usize,
+) {
+    let mut added = 0;
+    for point in points {
+        let Some(chunk) = parse_point(point) else {
+            continue;
+        };
+        if seen.insert(chunk.id.clone()) {
+            results.push(chunk);
+            added += 1;
+            if added >= slots {
+                break;
+            }
+        }
+    }
+}
+
+fn parse_point(point: &Value) -> Option<RetrievedChunk> {
+    let payload = point.get("payload")?;
+    let text = payload.get("text")?.as_str()?.to_string();
+    let score = point.get("score").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    Some(RetrievedChunk {
+        id: payload
+            .get("chunk_id")
+            .and_then(Value::as_str)
+            .or_else(|| point.get("id").and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string(),
+        source: payload
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown source")
+            .to_string(),
+        title: payload
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        location: payload
+            .get("location")
+            .and_then(Value::as_str)
+            .unwrap_or("Location unavailable")
+            .to_string(),
+        language: payload
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        text,
+        score,
+        table_blocks: payload
+            .get("table_blocks")
+            .and_then(|blocks| serde_json::from_value(blocks.clone()).ok())
+            .unwrap_or_default(),
+    })
 }

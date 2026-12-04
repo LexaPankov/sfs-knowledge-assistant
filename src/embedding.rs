@@ -1,10 +1,7 @@
-use anyhow::{Context, Result};
-use fastembed::{Bgem3Embedding, Bgem3InitOptions, Bgem3Model};
-use serde::Serialize;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use anyhow::{Context, Result, bail};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SparseVector {
@@ -18,60 +15,65 @@ pub struct EmbeddingPair {
     pub sparse: SparseVector,
 }
 
+#[derive(Deserialize)]
+struct DenseResponse {
+    vectors: Vec<Vec<f32>>,
+}
+
 #[derive(Clone)]
 pub struct EmbeddingEngine {
-    inner: Arc<Mutex<Option<Bgem3Embedding>>>,
-    cache_dir: PathBuf,
+    client: Client,
+    endpoint: String,
 }
 
 impl EmbeddingEngine {
-    pub fn new(cache_dir: PathBuf) -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(None)),
-            cache_dir,
-        }
+    pub fn new(endpoint: impl Into<String>) -> Result<Self> {
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(300))
+            .build()?;
+        Ok(Self {
+            client,
+            endpoint: endpoint.into().trim_end_matches('/').to_string(),
+        })
     }
 
     pub async fn embed_batch(&self, texts: Vec<String>) -> Result<Vec<EmbeddingPair>> {
-        let inner = Arc::clone(&self.inner);
-        let cache_dir = self.cache_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut guard = inner
-                .lock()
-                .map_err(|_| anyhow::anyhow!("embedding lock poisoned"))?;
-            if guard.is_none() {
-                std::fs::create_dir_all(&cache_dir).with_context(|| {
-                    format!("creating embedding cache at {}", cache_dir.display())
-                })?;
-                let options = Bgem3InitOptions::new(Bgem3Model::BGEM3Q)
-                    .with_cache_dir(cache_dir)
-                    .with_show_download_progress(true);
-                *guard = Some(
-                    Bgem3Embedding::try_new(options)
-                        .context("loading open-weight BGE-M3 embedding model")?,
-                );
-            }
-            let output = guard
-                .as_mut()
-                .expect("model initialized")
-                .embed(texts, None)
-                .context("generating dense and sparse BGE-M3 embeddings")?;
-
-            Ok(output
-                .dense
-                .into_iter()
-                .zip(output.sparse)
-                .map(|(dense, sparse)| EmbeddingPair {
-                    dense,
-                    sparse: SparseVector {
-                        indices: sparse.indices,
-                        values: sparse.values,
-                    },
-                })
-                .collect())
-        })
-        .await
-        .context("embedding task panicked")?
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = self
+            .client
+            .post(format!("{}/embed", self.endpoint))
+            .json(&serde_json::json!({ "texts": texts }))
+            .send()
+            .await
+            .context("calling local MLX embedding service")?;
+        if !response.status().is_success() {
+            bail!(
+                "local MLX embedding service returned {}: {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            );
+        }
+        let dense = response
+            .json::<DenseResponse>()
+            .await
+            .context("decoding local MLX embedding response")?
+            .vectors;
+        if dense.len() != texts.len() {
+            bail!("embedding service returned a different number of vectors than texts");
+        }
+        if dense.iter().any(|v| v.len() != 1024) {
+            bail!("embedding service must return 1024-dimensional Qwen3 vectors");
+        }
+        Ok(texts
+            .iter()
+            .zip(dense)
+            .map(|(text, dense)| EmbeddingPair {
+                dense,
+                sparse: lexical_vector(text),
+            })
+            .collect())
     }
 
     pub async fn embed_one(&self, text: String) -> Result<EmbeddingPair> {
@@ -79,6 +81,44 @@ impl EmbeddingEngine {
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| anyhow::anyhow!("embedding model returned no vector"))
+            .context("embedding service returned no vector")
     }
+}
+
+fn lexical_vector(text: &str) -> SparseVector {
+    let mut counts: HashMap<u32, u32> = HashMap::new();
+    let mut token = String::new();
+    for ch in text.chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.' | ',') {
+            token.push(ch);
+        } else {
+            add_token(&mut counts, &token);
+            token.clear();
+        }
+    }
+    add_token(&mut counts, &token);
+
+    let mut terms: Vec<_> = counts.into_iter().collect();
+    terms.sort_unstable_by_key(|(index, _)| *index);
+    SparseVector {
+        indices: terms.iter().map(|(index, _)| *index as usize).collect(),
+        values: terms
+            .iter()
+            .map(|(_, count)| (*count as f32).ln_1p())
+            .collect(),
+    }
+}
+
+fn add_token(counts: &mut HashMap<u32, u32>, token: &str) {
+    let token = token.trim_matches(|ch: char| !ch.is_alphanumeric());
+    if token.chars().count() < 2 {
+        return;
+    }
+    let mut hash = 2_166_136_261u32;
+    for byte in token.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let index = hash.max(1);
+    *counts.entry(index).or_default() += 1;
 }

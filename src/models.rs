@@ -12,6 +12,219 @@ pub struct DocumentChunk {
     pub title: String,
     #[serde(default)]
     pub document_version: String,
+    #[serde(default)]
+    pub table_blocks: Vec<TableBlock>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TableBlock {
+    pub id: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<TableProvenance>,
+    pub cells: Vec<TableCell>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TableProvenance {
+    Pdf {
+        pages: Vec<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bbox: Option<BoundingBox>,
+        #[serde(default)]
+        regions: Vec<PageRegion>,
+    },
+    Docx {
+        table_index: usize,
+    },
+    Pptx {
+        slide_number: Option<usize>,
+        table_index: usize,
+    },
+    Xlsx {
+        sheet_name: String,
+        cell_range: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PageRegion {
+    pub page_number: usize,
+    pub bbox: BoundingBox,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BoundingBox {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TableCell {
+    pub row: usize,
+    pub column: usize,
+    #[serde(default = "one")]
+    pub row_span: usize,
+    #[serde(default = "one")]
+    pub column_span: usize,
+    pub text: String,
+    #[serde(default)]
+    pub row_header: bool,
+    #[serde(default)]
+    pub column_header: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_coordinate: Option<String>,
+}
+
+fn one() -> usize {
+    1
+}
+
+impl TableBlock {
+    /// A search- and LLM-friendly serialization that keeps Docling's row,
+    /// column, span, and header information attached to each cell.
+    pub fn as_context_text(&self) -> String {
+        let mut rows: std::collections::BTreeMap<usize, Vec<&TableCell>> =
+            std::collections::BTreeMap::new();
+        for cell in self
+            .cells
+            .iter()
+            .filter(|cell| !cell.text.trim().is_empty())
+        {
+            rows.entry(cell.row).or_default().push(cell);
+        }
+
+        let mut output = String::new();
+        if !self.location.trim().is_empty() {
+            output.push_str(&format!("Table location: {}\n", self.location.trim()));
+        }
+        if !self.caption.trim().is_empty() {
+            output.push_str(&format!("Table: {}\n", self.caption.trim()));
+        }
+        let header_end = self
+            .cells
+            .iter()
+            .filter(|cell| cell.column_header)
+            .map(|cell| cell.row)
+            .max();
+        let field_label_row = header_end.and_then(|header_end| {
+            rows.iter()
+                .filter(|(row, cells)| {
+                    **row > header_end
+                        && cells.iter().any(|cell| {
+                            !cell.column_header && cell.column_span > 1 && !cell.row_header
+                        })
+                })
+                .map(|(row, _)| *row)
+                .min()
+        });
+        let mut column_headers: std::collections::BTreeMap<usize, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for cell in self.cells.iter().filter(|cell| cell.column_header) {
+            for column in cell.column..cell.column.saturating_add(cell.column_span) {
+                let headers = column_headers.entry(column).or_default();
+                if headers.last().is_none_or(|last| last != cell.text.trim()) {
+                    headers.push(cell.text.trim().to_string());
+                }
+            }
+        }
+        for (row_index, mut cells) in rows {
+            cells.sort_by_key(|cell| cell.column);
+            let is_header_row = header_end.is_some_and(|end| row_index <= end);
+            let row_kind = if header_end.is_some_and(|end| row_index <= end) {
+                "Header row"
+            } else if field_label_row == Some(row_index) {
+                "Field labels"
+            } else {
+                "Data row"
+            };
+            let cells = cells
+                .into_iter()
+                .map(|cell| {
+                    let last_column = cell.column + cell.column_span.saturating_sub(1);
+                    let column = if last_column == cell.column {
+                        format!("column {}", cell.column + 1)
+                    } else {
+                        format!("columns {}-{}", cell.column + 1, last_column + 1)
+                    };
+                    let mut flags = Vec::new();
+                    if cell.column_header {
+                        flags.push("column header");
+                    }
+                    if cell.row_header {
+                        flags.push("row header");
+                    }
+                    let flag_text = if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [{}]", flags.join(", "))
+                    };
+                    let row_span = if cell.row_span > 1 {
+                        format!(
+                            "; applies to rows {}-{}",
+                            cell.row + 1,
+                            cell.row + cell.row_span
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let coordinate = cell
+                        .source_coordinate
+                        .as_deref()
+                        .map(|value| format!("; source cell {value}"))
+                        .unwrap_or_default();
+                    format!(
+                        "{column}{flag_text}{row_span}{coordinate}: {}",
+                        cell.text.trim()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            if !cells.is_empty() {
+                output.push_str(&format!("{row_kind} {}: {cells}\n", row_index + 1));
+                if !is_header_row && field_label_row != Some(row_index) {
+                    let signed = self
+                        .cells
+                        .iter()
+                        .filter(|cell| cell.row == row_index && !cell.column_header)
+                        .map(|cell| {
+                            let header = column_headers
+                                .get(&cell.column)
+                                .filter(|headers| !headers.is_empty())
+                                .map(|headers| headers.join(" / "))
+                                .unwrap_or_else(|| format!("column {}", cell.column + 1));
+                            format!("{header} = {}", cell.text.trim())
+                        })
+                        .collect::<Vec<_>>();
+                    if !signed.is_empty() {
+                        output.push_str(&format!(
+                            "Signed row {}: {}\n",
+                            row_index + 1,
+                            signed.join("; ")
+                        ));
+                    }
+                }
+            }
+        }
+        output.trim_end().to_string()
+    }
+}
+
+impl DocumentChunk {
+    pub fn retrieval_text(&self) -> String {
+        if !self.table_blocks.is_empty() {
+            // Table chunks carry their searchable signed rows in `text` and
+            // retain the complete normalized tables separately as evidence.
+            return self.text.clone();
+        }
+        self.text.clone()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,6 +236,8 @@ pub struct RetrievedChunk {
     pub language: String,
     pub title: String,
     pub score: f32,
+    #[serde(default)]
+    pub table_blocks: Vec<TableBlock>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -26,12 +26,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env()?);
     let qdrant = QdrantStore::new(&config)?;
     qdrant.ensure_collection().await?;
-    let embeddings = EmbeddingEngine::new(config.bge_cache_dir.clone());
-    // Load BGE-M3 before accepting traffic so the first user request does not pay
-    // the model initialization and weight-download cost.
-    embeddings
-        .embed_one("SFS Product Assistant warmup".to_string())
-        .await?;
+    let embeddings = EmbeddingEngine::new(&config.embedding_url)?;
     let state = AppState {
         embeddings,
         qdrant,
