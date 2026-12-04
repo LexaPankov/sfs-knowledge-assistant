@@ -147,9 +147,17 @@ impl QdrantStore {
             "must": [{ "key": "corpus_version", "match": { "value": self.corpus_version } }]
         });
         let candidate_limit = limit.max(32);
-        let dense_points = self
+        let dense_points = match self
             .query_points(&path, json!(query.dense), "dense", &filter, candidate_limit)
-            .await?;
+            .await
+        {
+            Ok(points) => points,
+            Err(error) if is_missing_dense_vector(&error) => {
+                tracing::warn!(collection = %self.collection, "Qdrant collection has no dense vector; falling back to sparse retrieval");
+                Vec::new()
+            }
+            Err(error) => return Err(error),
+        };
         let sparse_points = self
             .query_points(
                 &path,
@@ -162,12 +170,24 @@ impl QdrantStore {
 
         // Keep the semantic ranking intact, while reserving a small number of
         // slots for exact lexical matches such as product codes and standards.
-        let dense_slots = (limit * 3 / 4).max(1).min(limit);
-        let sparse_slots = limit.saturating_sub(dense_slots);
+        let dense_slots = if dense_points.is_empty() {
+            0
+        } else {
+            (limit * 3 / 4).max(1).min(limit)
+        };
+        let sparse_slots = if dense_points.is_empty() {
+            limit
+        } else {
+            limit.saturating_sub(dense_slots)
+        };
         let mut seen = HashSet::new();
         let mut results = Vec::with_capacity(limit);
-        append_unique(&mut results, &mut seen, &dense_points, dense_slots);
-        append_unique(&mut results, &mut seen, &sparse_points, sparse_slots);
+        if dense_slots > 0 {
+            append_unique(&mut results, &mut seen, &dense_points, dense_slots);
+        }
+        if sparse_slots > 0 {
+            append_unique(&mut results, &mut seen, &sparse_points, sparse_slots);
+        }
         append_unique(&mut results, &mut seen, &dense_points, limit);
         append_unique(&mut results, &mut seen, &sparse_points, limit);
         results.truncate(limit);
@@ -213,6 +233,13 @@ impl QdrantStore {
             .cloned()
             .unwrap_or_default())
     }
+}
+
+fn is_missing_dense_vector(error: &anyhow::Error) -> bool {
+    error
+        .to_string()
+        .to_ascii_lowercase()
+        .contains("vector with name `dense` is not configured")
 }
 
 fn append_unique(
@@ -274,4 +301,19 @@ fn parse_point(point: &Value) -> Option<RetrievedChunk> {
             .and_then(|blocks| serde_json::from_value(blocks.clone()).ok())
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_missing_dense_vector;
+
+    #[test]
+    fn detects_only_qdrant_missing_dense_vector_error() {
+        let missing = anyhow::anyhow!(
+            "Qdrant dense search failed: {{\"status\":{{\"error\":\"Wrong input: Vector with name `dense` is not configured in this collection, available names: sparse\"}}}}"
+        );
+        let unrelated = anyhow::anyhow!("Qdrant connection timed out");
+        assert!(is_missing_dense_vector(&missing));
+        assert!(!is_missing_dense_vector(&unrelated));
+    }
 }

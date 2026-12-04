@@ -121,24 +121,47 @@ async fn run_query(
     let allowed_aliases: Vec<String> = (1..=sources.len())
         .map(|index| format!("S{index}"))
         .collect();
-    let citations_valid = !draft.citation_ids.is_empty()
-        && draft
-            .citation_ids
+    let answer_markers = extract_source_ids(&draft.answer);
+    let citation_ids = if draft.citation_ids.is_empty() {
+        answer_markers.clone()
+    } else {
+        draft.citation_ids.clone()
+    };
+    let citations_valid = !citation_ids.is_empty()
+        && citation_ids
             .iter()
-            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id));
+            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id))
+        && answer_markers
+            .iter()
+            .all(|id| citation_ids.iter().any(|cited| cited == id));
     let mut answer = draft.answer.clone();
     if matches!(&status, AnswerStatus::Answered) && !citations_valid {
         status = AnswerStatus::NeedsHumanReview;
         answer = "Ответ не содержит проверяемых ссылок на найденные источники. Перед использованием проверьте документы вручную.".to_string();
+    }
+    if !answer_markers.is_empty()
+        && !answer_markers
+            .iter()
+            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id))
+    {
+        status = AnswerStatus::NeedsHumanReview;
+        answer = "Ответ ссылается на источник, которого нет в результатах поиска. Проверьте документы вручную.".to_string();
     }
 
     let verifier_needed = state.config.verifier_enabled
         && citations_valid
         && (mode == "compare" || contains_safety_terms(question) || sources.len() >= 5);
     let mut verifier_used = false;
-    if verifier_needed && matches!(&status, AnswerStatus::Answered) {
+    if verifier_needed
+        && matches!(
+            &status,
+            AnswerStatus::Answered | AnswerStatus::NeedsClarification
+        )
+    {
         verifier_used = true;
-        match state.apertus.verify(question, &draft, &sources).await {
+        let mut cited_draft = draft.clone();
+        cited_draft.citation_ids = citation_ids.clone();
+        match state.apertus.verify(question, &cited_draft, &sources).await {
             Ok(result) if result.passed => {}
             Ok(_) | Err(_) => {
                 status = AnswerStatus::NeedsHumanReview;
@@ -147,7 +170,7 @@ async fn run_query(
         }
     }
 
-    let citations = citations_for(&sources, &draft.citation_ids);
+    let citations = citations_for(&sources, &citation_ids);
     let response = AskResponse {
         status,
         answer,
@@ -163,6 +186,32 @@ async fn run_query(
         state.cache.put(cache_key, response.clone());
     }
     Ok(response)
+}
+
+fn extract_source_ids(answer: &str) -> Vec<String> {
+    let bytes = answer.as_bytes();
+    let mut ids = Vec::new();
+    let mut index = 0;
+    while index + 3 < bytes.len() {
+        if bytes[index] != b'[' || bytes[index + 1] != b'S' {
+            index += 1;
+            continue;
+        }
+        let mut end = index + 2;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end > index + 2 && end < bytes.len() && bytes[end] == b']' {
+            let id = String::from_utf8_lossy(&bytes[index + 1..end]).to_string();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            index = end + 1;
+        } else {
+            index += 1;
+        }
+    }
+    ids
 }
 
 fn map_status(value: &str) -> AnswerStatus {
@@ -231,4 +280,17 @@ fn internal_error(error: anyhow::Error) -> ApiError {
         StatusCode::BAD_GATEWAY,
         "Не удалось обработать запрос. Проверьте настройки API и индекс.".to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_source_ids;
+
+    #[test]
+    fn extracts_unique_inline_source_aliases_only() {
+        assert_eq!(
+            extract_source_ids("Fact [S1]. Another [S2], repeated [S1]; invalid [Sx] [S999x]."),
+            vec!["S1", "S2"]
+        );
+    }
 }
