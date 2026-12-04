@@ -18,6 +18,7 @@ pub struct Config {
     /// from the question (e.g. "BS-6,1" → "BS-6.1_Product Sheet").
     pub product_code_boost: bool,
     pub web_dir: std::path::PathBuf,
+    pub docling_bin: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -56,6 +57,7 @@ impl Config {
             docs_dir: env::var_os("SFS_DOCS_DIR")
                 .filter(|value| !value.is_empty())
                 .map(Into::into),
+            docling_bin: env::var_os("DOCLING_BIN").map(Into::into),
             web_dir: env::var_os("WEB_DIR").map(Into::into).unwrap_or_else(|| {
                 // Prefer the React build when present; fall back to the plain UI.
                 let built = std::path::PathBuf::from("apps/web/dist");

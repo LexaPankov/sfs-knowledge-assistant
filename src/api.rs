@@ -4,7 +4,7 @@ use std::path::{Component, PathBuf};
 
 use axum::{
     Json,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -21,6 +21,7 @@ use crate::{
     messages::{Lang, Message, reply_language, text},
     models::{AnswerStatus, AskRequest, AskResponse, Citation, RetrievedChunk},
     qdrant::QdrantStore,
+    research::{PaperReport, Pledge, PledgeBoard, PledgeRequest, ResearchService},
 };
 
 #[derive(Clone)]
@@ -30,6 +31,7 @@ pub struct AppState {
     pub qdrant: QdrantStore,
     pub apertus: ApertusClient,
     pub cache: AnswerCache,
+    pub research: ResearchService,
 }
 
 #[derive(Debug)]
@@ -51,6 +53,79 @@ pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "corpus_version": state.config.corpus_version,
         "verifier_enabled": state.config.verifier_enabled,
     }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PaperRequest {
+    pub paper: String,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// Paper Check: claims vs. cited works, funding disclosure, Bitcoin timestamp.
+pub async fn research_check(
+    State(state): State<AppState>,
+    Json(request): Json<PaperRequest>,
+) -> Result<Json<PaperReport>, ApiError> {
+    state
+        .research
+        .check(&request.paper, request.refresh)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+pub async fn research_pledges(
+    State(state): State<AppState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<PledgeBoard>, ApiError> {
+    let paper = query.get("paper").map(String::as_str).unwrap_or_default();
+    state
+        .research
+        .pledges(paper)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+pub async fn research_pledge(
+    State(state): State<AppState>,
+    Json(request): Json<PledgeRequest>,
+) -> Result<Json<Pledge>, ApiError> {
+    state
+        .research
+        .pledge(request)
+        .await
+        .map(Json)
+        .map_err(research_error)
+}
+
+/// Downloads a detached OpenTimestamps proof (`.ots`).
+pub async fn research_proof(
+    State(state): State<AppState>,
+    Path(sha256): Path<String>,
+    request: Request,
+) -> Response {
+    let Some(path) = state.research.proof_file(sha256.trim_end_matches(".ots")) else {
+        return (StatusCode::NOT_FOUND, "Proof not found.").into_response();
+    };
+    match ServeFile::new(path).oneshot(request).await {
+        Ok(response) => {
+            let mut response = response.into_response();
+            if let Ok(value) = format!("attachment; filename=\"{sha256}.ots\"").parse() {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::CONTENT_DISPOSITION, value);
+            }
+            response
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "Proof not found.").into_response(),
+    }
+}
+
+fn research_error(error: anyhow::Error) -> ApiError {
+    tracing::warn!(error = %format!("{error:#}"), "research check failed");
+    ApiError(StatusCode::BAD_GATEWAY, format!("{error:#}"))
 }
 
 /// Serves an original document by its corpus-relative path so the UI can open
