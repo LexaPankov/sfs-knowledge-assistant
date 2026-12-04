@@ -99,6 +99,51 @@ pub fn route(question: &str, lang: Lang) -> Option<Routed> {
         });
     }
 
+    // "Does the sleeve fit our screw?": a compatibility question about parts
+    // it does not name. Ask which ones instead of guessing or abstaining.
+    let compatibility = has(&[
+        "passt", "passen", "kompatib", "fit", "fits", "compatib", "convien", "adatt", "va bene",
+    ]);
+    let parts = has(&[
+        "tülle",
+        "sleeve",
+        "douille",
+        "boccola",
+        "schraube",
+        "screw",
+        "vis",
+        "vite",
+        "befestiger",
+        "fastener",
+        "teller",
+        "plate",
+        "plaque",
+        "piastra",
+    ]);
+    let names_product = !crate::qdrant::product_codes(question).is_empty()
+        || has(&[
+            "isofast", "isotak", "isoweld", "tia", "astl", "rp50", "rp75", "fi-r",
+        ]);
+    if compatibility && parts && !names_product {
+        return Some(Routed {
+            status: AnswerStatus::NeedsClarification,
+            answer: match lang {
+                Lang::De => {
+                    "Welche Tülle und welche Schraube meinen Sie? Bitte nennen Sie die Produktbezeichnungen (z. B. RP50n, TIA-T25-6,3) mit Länge und den Untergrund. Dann prüfe ich die Kombination anhand der SFS-Produktdatenblätter."
+                }
+                Lang::Fr => {
+                    "De quelle douille et de quelle vis s'agit-il ? Indiquez les références (p. ex. RP50n, TIA-T25-6,3) avec la longueur et le support ; je vérifierai la combinaison dans les fiches produit SFS."
+                }
+                Lang::It => {
+                    "Di quale boccola e di quale vite si tratta? Indichi i codici prodotto (ad es. RP50n, TIA-T25-6,3) con lunghezza e supporto; verificherò la combinazione nelle schede prodotto SFS."
+                }
+                Lang::En => {
+                    "Which sleeve and which screw do you mean? Please give the product codes (e.g. RP50n, TIA-T25-6,3) with length and the substrate, and I will check the combination in the SFS product sheets."
+                }
+            },
+        });
+    }
+
     let wind = has(&["windsog", "windlast", "wind"]) || lower.contains("uplift");
     let design = has(&[
         "berechn",
@@ -162,6 +207,10 @@ mod tests {
         );
         assert!(route("Is isoweld approved for wind uplift tests?", Lang::En).is_none());
         assert!(route("Viti per la costruzione in legno?", Lang::It).is_none());
+        let clarify = route("Passt die Tülle auf unsere Schraube?", Lang::De).unwrap();
+        assert!(matches!(clarify.status, AnswerStatus::NeedsClarification));
+        assert!(route("Does sleeve RP50n fit TIA-T25-6,3?", Lang::En).is_none());
+        assert!(route("Which isotak sleeve fits a 250 mm build-up?", Lang::En).is_none());
         let supply = route("Does SFS supply the insulation boards as well?", Lang::En).unwrap();
         assert!(matches!(supply.status, AnswerStatus::OutOfScope));
         assert!(
