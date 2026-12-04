@@ -32,6 +32,7 @@ pub struct AppState {
     pub apertus: ApertusClient,
     pub cache: AnswerCache,
     pub research: ResearchService,
+    pub knowledge: Arc<crate::knowledge::Knowledge>,
 }
 
 #[derive(Debug)]
@@ -257,6 +258,10 @@ async fn run_query(
         )
         .await
         .map_err(|error| internal_error(error, lang))?;
+    // Deterministic selections from product tables come first; retrieval
+    // fills the remaining slots.
+    let facts = state.knowledge.facts(question);
+    let candidates: Vec<RetrievedChunk> = facts.into_iter().chain(candidates).collect();
     let sources = if state.config.rerank_enabled && candidates.len() > CONTEXT_SOURCES {
         match state
             .apertus

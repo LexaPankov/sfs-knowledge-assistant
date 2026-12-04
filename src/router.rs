@@ -58,6 +58,47 @@ pub fn route(question: &str, lang: Lang) -> Option<Routed> {
         });
     }
 
+    // "Does SFS supply insulation boards / membranes?": the documentation
+    // covers fastening systems only.
+    let supply = has(&[
+        "supply", "supplies", "sell", "offer", "liefert", "liefern", "verkauf", "anbiet",
+        "fournit", "vend", "fornisce", "vende",
+    ]);
+    let other_product = has(&[
+        "insulation",
+        "dämmplatt",
+        "dämmung",
+        "isolant",
+        "isolation",
+        "isolante",
+        "membran",
+        "dachbahn",
+        "bitumen",
+        "abdichtungsbahn",
+    ]);
+    let fastening = has(&[
+        "fasten", "befestig", "screw", "schraub", "sleeve", "tülle", "plate", "teller",
+    ]);
+    if supply && other_product && !fastening {
+        return Some(Routed {
+            status: AnswerStatus::OutOfScope,
+            answer: match lang {
+                Lang::De => {
+                    "Das liegt ausserhalb der SFS-Dokumentation: Sie umfasst Befestiger, Tüllen, Lastverteilteller und Setzwerkzeuge für das Flachdach, keine Dämmplatten oder Dachbahnen. Für andere Produkte wenden Sie sich bitte an den SFS-Vertrieb."
+                }
+                Lang::Fr => {
+                    "Cela sort du cadre de la documentation SFS : elle couvre les fixations, douilles, plaquettes et outils de pose pour toitures plates, pas les panneaux isolants ni les membranes. Pour d'autres produits, contactez le service commercial SFS."
+                }
+                Lang::It => {
+                    "Questo esula dalla documentazione SFS: copre fissaggi, boccole, piastre e attrezzi di posa per tetti piani, non pannelli isolanti né membrane. Per altri prodotti contatti il servizio commerciale SFS."
+                }
+                Lang::En => {
+                    "That is outside the SFS documentation: it covers flat-roof fasteners, sleeves, stress plates and setting tools, not insulation boards or membranes. For other products, please contact SFS sales."
+                }
+            },
+        });
+    }
+
     let wind = has(&["windsog", "windlast", "wind"]) || lower.contains("uplift");
     let design = has(&[
         "berechn",
@@ -121,5 +162,14 @@ mod tests {
         );
         assert!(route("Is isoweld approved for wind uplift tests?", Lang::En).is_none());
         assert!(route("Viti per la costruzione in legno?", Lang::It).is_none());
+        let supply = route("Does SFS supply the insulation boards as well?", Lang::En).unwrap();
+        assert!(matches!(supply.status, AnswerStatus::OutOfScope));
+        assert!(
+            route(
+                "Which sleeve fixes insulation boards on concrete?",
+                Lang::En
+            )
+            .is_none()
+        );
     }
 }

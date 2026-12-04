@@ -21,6 +21,8 @@ pub struct Config {
     pub product_code_boost: bool,
     pub web_dir: std::path::PathBuf,
     pub docling_bin: Option<std::path::PathBuf>,
+    /// Structured product knowledge from scripts/build_knowledge.py.
+    pub knowledge_path: std::path::PathBuf,
 }
 
 impl Config {
@@ -65,6 +67,9 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(Into::into),
             docling_bin: env::var_os("DOCLING_BIN").map(Into::into),
+            knowledge_path: env::var_os("KNOWLEDGE_PATH")
+                .map(Into::into)
+                .unwrap_or_else(|| "storage/knowledge.json".into()),
             web_dir: env::var_os("WEB_DIR").map(Into::into).unwrap_or_else(|| {
                 // Prefer the React build when present; fall back to the plain UI.
                 let built = std::path::PathBuf::from("apps/web/dist");

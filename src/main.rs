@@ -43,6 +43,18 @@ async fn main() -> anyhow::Result<()> {
         qdrant,
         apertus,
         research,
+        knowledge: Arc::new(
+            match sfs_product_assistant::knowledge::Knowledge::load(&config.knowledge_path) {
+                Ok(knowledge) => {
+                    tracing::info!(path = %config.knowledge_path.display(), "loaded product knowledge");
+                    knowledge
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "no product knowledge; table selections disabled");
+                    Default::default()
+                }
+            },
+        ),
         cache: AnswerCache::new(),
         config: Arc::clone(&config),
     };

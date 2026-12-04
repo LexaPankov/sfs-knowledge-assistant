@@ -314,6 +314,13 @@ impl QdrantStore {
             keep(&sparse_points),
         );
         append_unique(&mut results, &mut seen, &code_points, CODE_SLOTS.min(limit));
+        // System-level questions (isofast / isotak / isoweld): the current
+        // catalogue describes the systems; overview tables only list parts.
+        if mentions_system(question) {
+            let catalogue = keep(&self.catalogue_points(&path, query).await?);
+            let slots = (results.len() + 2).min(limit);
+            append_unique(&mut results, &mut seen, &catalogue, slots);
+        }
         if dense_slots > 0 {
             append_unique(&mut results, &mut seen, &dense_points, dense_slots);
         }
@@ -483,6 +490,29 @@ impl QdrantStore {
         }))
     }
 
+    /// Dense search within the current (2025) catalogues.
+    async fn catalogue_points(&self, path: &str, query: &EmbeddingPair) -> Result<Vec<Value>> {
+        let titles = self.titles.get_or_try_init(|| self.load_titles()).await?;
+        let catalogues: Vec<&String> = titles
+            .iter()
+            .filter(|title| {
+                let lower = title.to_lowercase();
+                lower.contains("2025") && (lower.contains("katalog") || lower.contains("catalog"))
+            })
+            .collect();
+        if catalogues.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filter = json!({
+            "must": [
+                { "key": "corpus_version", "match": { "value": self.corpus_version } },
+                { "key": "title", "match": { "any": catalogues } }
+            ]
+        });
+        self.query_points(path, json!(query.dense), "dense", &filter, 2)
+            .await
+    }
+
     async fn load_titles(&self) -> Result<Vec<String>> {
         let path = format!("/collections/{}/points/scroll", self.collection);
         let mut titles = HashSet::new();
@@ -569,6 +599,13 @@ impl QdrantStore {
 }
 
 const CODE_SLOTS: usize = 3;
+
+fn mentions_system(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    ["isofast", "isotak", "isoweld"]
+        .iter()
+        .any(|system| lower.contains(system))
+}
 const MAX_DOCUMENT_CHARS: usize = 14_000;
 
 /// "Page 2, table rows 10-17" → 10; 0 for text chunks.
