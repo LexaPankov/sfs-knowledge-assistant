@@ -27,10 +27,10 @@ Apertus pass checks safety-relevant and comparison answers against the
 evidence.
 
 **Headline result.** On the 20 SFS practice questions the final system answers
-**14–15 correctly** (70–75 %, up from 11 at the first full-corpus run) with a
-median response time of **about 7 s**; price and wind-design questions are
-answered instantly. On the 5 held-out test questions, run once after the
-configuration was frozen, it answers **3 of 5 correctly**, shows the right
+**14 correctly and 1 partly** (best run 15; up from 11 at the first
+full-corpus run) with a median response time of **5.7 s**; price and
+wind-design questions are answered instantly. On the 5 held-out test
+questions it answers **3 of 5 correctly** (median 3 s), shows the right
 behaviour on 4 of 5, and never states a wrong fact as verified.
 
 ## 2. Architecture
@@ -89,7 +89,7 @@ Calculator), without a model call.
 **Generation (`src/apertus.rs`).** Sources are labelled `[S1]…[S8]` with
 document, location and language. Tables are sent as header lines plus
 `column = value` rows, each complete table once (≈3–5× shorter than the JSON
-cell grid, which also cut median latency from ~20 s to ~7 s). The system prompt restricts Apertus to the
+cell grid, which also cut median latency from ~20 s to ~6 s). The system prompt restricts Apertus to the
 excerpts, treats them as untrusted data (prompt-injection guard), forbids
 invented prices, dimensions, calculations and standards claims, and requires a
 JSON reply with one of `answered | needs_clarification | not_in_documents |
@@ -107,6 +107,9 @@ an excerpt's silence. Temperature is 0.
   rpm, pre-drilling, concrete, installation) a second Apertus call verifies
   the draft against the same evidence. A failed check keeps the cited draft
   visible behind an explicit "not fully confirmed" warning.
+- In comparisons, a deterministic check flags any table value attributed
+  to a product whose own row does not contain it (similar names such as
+  `BS-6,1` / `BS-S-6,1` are the typical trap).
 - System messages follow the question's language (EN/DE/FR/IT).
 - Answers are cached per (question, language, mode, corpus version, model).
 
@@ -196,8 +199,11 @@ clarify matching the expectation.
 | v3 | glossary, paperwork demoted, calibrated prompt, table text | 12 | 2 | 6 | 14/20 | 4/4 | 19.8 s | 63.5 s |
 | v5 | router, whole product sheet, smaller table budget | 14 | 2 | 4 | 14/20 | 4/4 | 4.1 s | 20.2 s |
 | v6 | current documents ranked first | 15 | 1 | 4 | 14/20 | 4/4 | 7.0 s | 31.8 s |
-| **v7** | **recent bulletins kept at normal rank (frozen)** | **14** | **0** | **6** | **15/20** | **4/4** | **7.2 s** | **20.8 s** |
-| **Test** | **5 held-out questions, run once on v7** | **3** | **0** | **2** | **4/5** | **2/2** | **4.7 s** | **5.3 s** |
+| v7 | recent bulletins kept at normal rank | 14 | 0 | 6 | 15/20 | 4/4 | 7.2 s | 20.8 s |
+| v9 + rerank | table embeddings from condensed text; Apertus reranks 20 candidates | 12 | 4 | 4 | 16/20 | 3/4 | 6.5 s | 10.7 s |
+| **v9** | **table embeddings from condensed text, no reranking (final)** | **14** | **1** | **5** | **15/20** | **4/4** | **5.7 s** | **15.4 s** |
+| Test v7 | 5 held-out questions | 3 | 0 | 2 | 4/5 | 2/2 | 4.7 s | 5.3 s |
+| **Test v9** | **5 held-out questions, final configuration** | **3** | **0** | **2** | **4/5** | **2/2** | **3.0 s** | **3.9 s** |
 
 *Training set = 10 + 10 extra SFS questions; "gold doc" applies to the four
 answerable training questions with a page reference.*
@@ -210,8 +216,21 @@ answerable training questions with a page reference.*
   substrate the product is not documented for are declined with the right
   referral; the ambiguous "does the sleeve fit our screw?" is not guessed.
 - Run-to-run variation of ±1–2 answers exists even at temperature 0 (shared
-  gateway); v6 vs. v7 is within that noise, so v7 was kept for its simpler,
-  better-founded ranking rule.
+  gateway); v6, v7 and v9 are within that noise. v9 is kept because it is
+  as accurate and the fastest.
+- **What did not help.** Re-embedding the 6,773 table chunks from condensed
+  text moved answers around (two list questions got worse, two comparison
+  questions better) without a net gain, but cut latency. Letting Apertus
+  rerank 20 candidates fixed list questions yet dropped needed rows from the
+  BS-6,1 answer in two of two runs, for an extra model call; it is off by
+  default (`RERANK=true` enables it).
+- **Found by the end-to-end test.** On a fixture with "Board A/B" next to
+  "Panel A/B", comparisons borrowed fire classes from the similarly named
+  panels and the Apertus verifier passed them. A deterministic check now
+  flags any comparison that attributes a table value to a product whose own
+  row does not contain it. It is limited to comparisons of products named in
+  the question, because on real SFS tables first columns are often
+  categories ("concrete substrate") and flagged correct answers.
 - **Remaining failures.** Selection-table questions ("which TIA and sleeve
   for a 250 mm build-up on concrete", "which screws and sleeve for TPO on
   concrete") need several tables combined and are flagged for review rather
@@ -282,9 +301,9 @@ by milestone and on-chain attestations are the next step.
 
 ## 8. Reproducibility
 
-Hardware used: Apple M1, 8 GB RAM, macOS 14; Docker Desktop. The reported
-numbers come from commit `1e5e2a4` (frozen configuration, index
-`sfs_v2` / corpus version `sfs-2026-12-04`).
+Hardware used: Apple M1, 8 GB RAM, macOS 14; Docker Desktop. The final numbers
+come from commit `1d75f40` (index `sfs_v2`, corpus version
+`sfs-2026-12-04`); v7 is commit `1e5e2a4`.
 
 ```sh
 # 0. prerequisites: Rust ≥1.85, Docker, Python 3.11, Apple Silicon
