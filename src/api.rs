@@ -33,8 +33,15 @@ impl axum::response::IntoResponse for ApiError {
     }
 }
 
-pub async fn health() -> Json<serde_json::Value> {
-    Json(json!({ "status": "ok", "service": "sfs-product-assistant" }))
+pub async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "sfs-product-assistant",
+        "model": state.config.llm_name,
+        "collection": state.config.qdrant_collection,
+        "corpus_version": state.config.corpus_version,
+        "verifier_enabled": state.config.verifier_enabled,
+    }))
 }
 
 pub async fn ask(
@@ -120,39 +127,22 @@ async fn run_query(
         .await
         .map_err(|error| internal_error(error, lang))?;
     let mut status = map_status(&draft.status);
-    let allowed_aliases: Vec<String> = (1..=sources.len())
-        .map(|index| format!("S{index}"))
-        .collect();
-    let answer_markers = extract_source_ids(&draft.answer);
-    let citation_ids = if draft.citation_ids.is_empty() {
-        answer_markers.clone()
-    } else {
-        draft.citation_ids.clone()
-    };
-    let citations_valid = !citation_ids.is_empty()
-        && citation_ids
-            .iter()
-            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id))
-        && answer_markers
-            .iter()
-            .all(|id| citation_ids.iter().any(|cited| cited == id));
+    let check = check_citations(&draft.answer, &draft.citation_ids, sources.len());
+    let citation_ids = check.ids.clone();
+    let citations_valid = check.valid;
     let mut answer = draft.answer.clone();
     if matches!(&status, AnswerStatus::Answered) && !citations_valid {
         status = AnswerStatus::NeedsHumanReview;
         answer = text(lang, Message::MissingCitations).to_string();
     }
-    if !answer_markers.is_empty()
-        && !answer_markers
-            .iter()
-            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id))
-    {
+    if check.unknown_marker {
         status = AnswerStatus::NeedsHumanReview;
         answer = text(lang, Message::UnknownSource).to_string();
     }
 
     let verifier_needed = state.config.verifier_enabled
         && citations_valid
-        && (mode == "compare" || contains_safety_terms(question) || sources.len() >= 5);
+        && (mode == "compare" || contains_safety_terms(question));
     let mut verifier_used = false;
     if verifier_needed
         && matches!(
@@ -190,6 +180,41 @@ async fn run_query(
         state.cache.put(cache_key, response.clone());
     }
     Ok(response)
+}
+
+struct CitationCheck {
+    /// Source aliases the answer relies on: the model's `citation_ids`, or the
+    /// inline `[S#]` markers when the model left that field empty.
+    ids: Vec<String>,
+    /// At least one citation, all citations resolve to retrieved sources, and
+    /// every inline marker is listed among the citations.
+    valid: bool,
+    /// An inline marker points at a source that was never retrieved.
+    unknown_marker: bool,
+}
+
+fn check_citations(answer: &str, citation_ids: &[String], source_count: usize) -> CitationCheck {
+    let known = |id: &String| {
+        id.strip_prefix('S')
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| (1..=source_count).contains(&n))
+            && !id[1..].starts_with('0')
+    };
+    let markers = extract_source_ids(answer);
+    let ids = if citation_ids.is_empty() {
+        markers.clone()
+    } else {
+        citation_ids.to_vec()
+    };
+    let valid = !ids.is_empty()
+        && ids.iter().all(known)
+        && markers.iter().all(|marker| ids.contains(marker));
+    let unknown_marker = markers.iter().any(|marker| !known(marker));
+    CitationCheck {
+        ids,
+        valid,
+        unknown_marker,
+    }
 }
 
 fn extract_source_ids(answer: &str) -> Vec<String> {
@@ -288,7 +313,38 @@ fn internal_error(error: anyhow::Error, lang: Lang) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_source_ids;
+    use super::{check_citations, extract_source_ids};
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn accepts_answers_citing_retrieved_sources() {
+        let check = check_citations(
+            "Length 300 mm [S1], no. 2156413 [S2].",
+            &ids(&["S1", "S2"]),
+            8,
+        );
+        assert!(check.valid && !check.unknown_marker);
+    }
+
+    #[test]
+    fn falls_back_to_inline_markers() {
+        let check = check_citations("Pre-drill 12.5 mm boards [S3].", &[], 8);
+        assert_eq!(check.ids, vec!["S3"]);
+        assert!(check.valid);
+    }
+
+    #[test]
+    fn rejects_missing_unknown_or_unlisted_citations() {
+        assert!(!check_citations("No markers.", &[], 8).valid);
+        let unknown = check_citations("Fact [S9].", &ids(&["S9"]), 8);
+        assert!(!unknown.valid && unknown.unknown_marker);
+        assert!(!check_citations("Fact [S2].", &ids(&["S1"]), 8).valid);
+        assert!(!check_citations("Fact [S0].", &ids(&["S0"]), 8).valid);
+        assert!(!check_citations("Fact [S01].", &ids(&["S01"]), 8).valid);
+    }
 
     #[test]
     fn extracts_unique_inline_source_aliases_only() {
