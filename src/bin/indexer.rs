@@ -22,13 +22,14 @@ async fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let sparse_only = args.iter().any(|arg| arg == "--sparse-only");
     let resume = args.iter().any(|arg| arg == "--resume");
+    let tables_only = args.iter().any(|arg| arg == "--tables-only");
     let input = args
         .iter()
         .find(|arg| !arg.starts_with("--"))
         .cloned()
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "usage: cargo run --bin indexer -- <normalized-chunks.jsonl> [--resume | --sparse-only]"
+                "usage: cargo run --bin indexer -- <normalized-chunks.jsonl> [--resume | --tables-only | --sparse-only]"
             )
         })?;
     let config = Config::from_env()?;
@@ -91,6 +92,12 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     store.ensure_collection().await?;
+    if tables_only {
+        // Re-embed table chunks after a change to their embedding text; points
+        // keep their IDs, so the upsert replaces them in place.
+        chunks.retain(|chunk| !chunk.table_blocks.is_empty());
+        println!("Re-embedding {} table chunks", chunks.len());
+    }
     if resume {
         let existing = store.existing_ids().await?;
         let before = chunks.len();
