@@ -244,11 +244,34 @@ async fn run_query(
         .embed_query(question)
         .await
         .map_err(|error| internal_error(error, lang))?;
-    let sources = state
+    let candidates = state
         .qdrant
-        .search(&query_embedding, question, 8)
+        .search(
+            &query_embedding,
+            question,
+            if state.config.rerank_enabled {
+                RERANK_CANDIDATES
+            } else {
+                CONTEXT_SOURCES
+            },
+        )
         .await
         .map_err(|error| internal_error(error, lang))?;
+    let sources = if state.config.rerank_enabled && candidates.len() > CONTEXT_SOURCES {
+        match state
+            .apertus
+            .rerank(question, &candidates, CONTEXT_SOURCES)
+            .await
+        {
+            Ok(sources) => sources,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "rerank failed; using search order");
+                candidates.into_iter().take(CONTEXT_SOURCES).collect()
+            }
+        }
+    } else {
+        candidates.into_iter().take(CONTEXT_SOURCES).collect()
+    };
     if sources.is_empty() {
         return Ok(AskResponse {
             status: AnswerStatus::NotInDocuments,
@@ -385,6 +408,9 @@ fn extract_source_ids(answer: &str) -> Vec<String> {
     }
     ids
 }
+
+const CONTEXT_SOURCES: usize = 8;
+const RERANK_CANDIDATES: usize = 20;
 
 fn map_status(value: &str) -> AnswerStatus {
     match value.trim().to_ascii_lowercase().as_str() {

@@ -12,6 +12,8 @@ pub struct Config {
     pub corpus_version: String,
     pub port: u16,
     pub verifier_enabled: bool,
+    /// Let Apertus pick the most useful sources from a wider candidate set.
+    pub rerank_enabled: bool,
     /// Original documents, served read-only so the UI can open a cited page.
     pub docs_dir: Option<std::path::PathBuf>,
     /// Reserve context slots for documents whose title names a product code
@@ -50,6 +52,9 @@ impl Config {
             verifier_enabled: env::var("VERIFIER_ENABLED")
                 .unwrap_or_else(|_| "true".to_string())
                 .parse()
+                .unwrap_or(true),
+            rerank_enabled: env::var("RERANK")
+                .map(|value| value != "false" && value != "0")
                 .unwrap_or(true),
             product_code_boost: env::var("PRODUCT_CODE_BOOST")
                 .map(|value| value != "false" && value != "0")
