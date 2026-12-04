@@ -39,7 +39,7 @@
 
 ## Перед сдачей
 
-- Вписать название команды и участников (сейчас `TeamName`), пересобрать PDF отчёта.
+- Команда: Canton Zero (вписано). Осталось вписать участников в `technical_report.md` и пересобрать `CantonZero_Report.pdf`.
 - Демо-видео ≤ 2 мин по [DEMO_SCRIPT.md](DEMO_SCRIPT.md), ссылку — в отчёт.
 - Pitch deck → PDF (Share › Export).
 - Репозиторий сделать публичным.

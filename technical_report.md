@@ -1,4 +1,4 @@
-# Technical report — SFS Knowledge Assistant, `TeamName`
+# Technical report — Evidence Hub · SFS Knowledge Assistant, Canton Zero
 
 Trusted, cited answers from SFS flat-roof fastening documentation, built on
 Apertus v1.5.
@@ -6,7 +6,7 @@ Apertus v1.5.
 - **Challenge partner:** SFS
 - **Challenge:** SFS Product Knowledge Assistant - Trusted answers from technical product documentation
 - **Event:** On-site Basel
-- **Team:** `TeamName` — `member`, `member`, `member`
+- **Team:** Canton Zero — `member`, `member`, `member`
 - **Demo:** `link to video`
 - **Code:** this repository, branch `main`
 
