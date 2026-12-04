@@ -121,6 +121,8 @@ Requirements: Rust, Docker Compose, Apple Silicon with macOS 14+, Python 3.11, a
 3. Install the pinned local parser and tokenizer: `./scripts/setup-local-tools.sh`.
 4. Install the Apple Silicon embedder and download its model: `./scripts/setup-mlx-embedder.sh`. Start it in a separate terminal with the printed command; it listens only on localhost.
 5. Extract and chunk the authorized corpus locally: `cargo run --release --bin ingest -- /path/to/SFS_HackApertus_Basel_2026`. The default JSONL output is under ignored `storage/`.
+
+Table ingestion uses Docling.rs for PDF/DOCX/PPTX and Calamine for XLSX. Format-specific fixtures and verification steps are documented in [docs/CHUNK_FORMAT.md](docs/CHUNK_FORMAT.md).
 6. Build the hybrid index: `QDRANT_COLLECTION=sfs_hybrid cargo run --release --bin indexer -- storage/sfs_chunks.jsonl`.
 7. Start the app against the same collection: `QDRANT_COLLECTION=sfs_hybrid cargo run --release`, then open `http://localhost:8080`.
 

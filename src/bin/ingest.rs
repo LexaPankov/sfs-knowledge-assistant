@@ -403,12 +403,7 @@ fn parse_xlsx(path: &Path, relative: &Path) -> Result<Vec<DocumentChunk>> {
             cells,
         };
         output.extend(chunk_table_block(
-            block,
-            &source,
-            &title,
-            &language,
-            &version,
-            location,
+            block, &source, &title, &language, &version, location,
         ));
     }
     Ok(output)
