@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowRight, Check, CircleHelp, Copy, Loader2, ShieldAlert } from "lucide-react";
 import { useState } from "react";
-import type { Turn } from "../App";
+import type { Turn } from "../sfs/SfsAssistant";
 import { STAGE_LABEL, STATUS, TONE_CLASSES, type Tone } from "../status";
 import { AnswerText } from "./AnswerText";
 
