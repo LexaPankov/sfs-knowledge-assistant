@@ -74,14 +74,15 @@ The same engine also works for science.
 You upload a paper. We check each claim.
 The code looks for every quote in the text.
 We compare who paid for the study with what the paper says.
-In one test we found a sponsor that was only in the thank-you section,
-while the paper said there was no conflict of interest.
+For example, for the famous paper "Attention Is All You Need",
+the public registry lists nine funders, but the paper itself names none.
+We show this gap as a question for a human, not as an accusation.
 
 ## 8 · Verifiable by design (20 s)
 
-Every check gets a digital fingerprint.
+Every paper audit gets a digital fingerprint.
 We save it in the Bitcoin blockchain, for free.
-Later, anyone can prove that the report was not changed.
+Later, anyone can prove that the document and the report were not changed.
 And your documents stay with you: Apertus runs in Switzerland, or on your own servers.
 
 ## 9 · What's next (25 s)
