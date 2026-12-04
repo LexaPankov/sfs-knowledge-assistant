@@ -638,7 +638,7 @@ fn asks_for_paperwork(question: &str) -> bool {
 
 /// Ranks current official documents first: 0 = catalogues, product sheets
 /// and installation guidance, 1 = other material, 2 = the archive of flat-roof
-/// info bulletins (2015-2024), 3 = warranties, declarations and certificates.
+/// info bulletins up to 2019, 3 = warranties, declarations and certificates.
 fn source_tier(source: &str, wants_paperwork: bool) -> u8 {
     let lower = source.to_lowercase();
     if is_paperwork(&lower) {
@@ -657,7 +657,18 @@ fn source_tier(source: &str, wants_paperwork: bool) -> u8 {
     .any(|prefix| lower.starts_with(prefix))
     {
         0
-    } else if lower.starts_with("fr infos/") {
+    } else if [
+        "fr infos/2015/",
+        "fr infos/2016/",
+        "fr infos/2017/",
+        "fr infos/2018/",
+        "fr infos/2019/",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+    {
+        // Superseded material such as the 2017 catalogue; recent bulletins
+        // stay at tier 1 because they answer specific application questions.
         2
     } else {
         1
@@ -827,6 +838,10 @@ mod tests {
         assert_eq!(
             source_tier("FR Infos/2017/2017_001_Flat Roof Catalogue/x.pdf", false),
             2
+        );
+        assert_eq!(
+            source_tier("FR Infos/2022/2022_003 isotak sleeves/x.pdf", false),
+            1
         );
         assert_eq!(
             source_tier("Warranties/10 Years/Fasteners/WD-10.pdf", false),
