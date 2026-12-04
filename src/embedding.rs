@@ -97,11 +97,15 @@ impl EmbeddingEngine {
     }
 }
 
-fn lexical_vector(text: &str) -> SparseVector {
+/// Hashed term counts for Qdrant's IDF sparse index. Product codes stay whole
+/// ("bs-6.1", "fi-r-20n"); decimal commas become points so "BS-6,1" in a table
+/// matches "BS-6.1" in a file name, and "_" separates words in file names.
+pub fn lexical_vector(text: &str) -> SparseVector {
     let mut counts: HashMap<u32, u32> = HashMap::new();
     let mut token = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.' | ',') {
+        let ch = if ch == ',' { '.' } else { ch };
+        if ch.is_alphanumeric() || matches!(ch, '-' | '/' | '.') {
             token.push(ch);
         } else {
             add_token(&mut counts, &token);
@@ -133,4 +137,27 @@ fn add_token(counts: &mut HashMap<u32, u32>, token: &str) {
     }
     let index = hash.max(1);
     *counts.entry(index).or_default() += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lexical_vector;
+
+    #[test]
+    fn decimal_comma_and_point_codes_share_a_term() {
+        let comma = lexical_vector("BS-6,1×300");
+        let point = lexical_vector("BS-6.1_Product Sheet");
+        assert!(
+            comma
+                .indices
+                .iter()
+                .any(|index| point.indices.contains(index))
+        );
+        assert!(
+            !lexical_vector("BS-S-6,1")
+                .indices
+                .iter()
+                .any(|index| point.indices.contains(index))
+        );
+    }
 }

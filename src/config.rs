@@ -14,6 +14,9 @@ pub struct Config {
     pub verifier_enabled: bool,
     /// Original documents, served read-only so the UI can open a cited page.
     pub docs_dir: Option<std::path::PathBuf>,
+    /// Reserve context slots for documents whose title names a product code
+    /// from the question (e.g. "BS-6,1" → "BS-6.1_Product Sheet").
+    pub product_code_boost: bool,
     pub web_dir: std::path::PathBuf,
 }
 
@@ -46,6 +49,9 @@ impl Config {
             verifier_enabled: env::var("VERIFIER_ENABLED")
                 .unwrap_or_else(|_| "true".to_string())
                 .parse()
+                .unwrap_or(true),
+            product_code_boost: env::var("PRODUCT_CODE_BOOST")
+                .map(|value| value != "false" && value != "0")
                 .unwrap_or(true),
             docs_dir: env::var_os("SFS_DOCS_DIR")
                 .filter(|value| !value.is_empty())
