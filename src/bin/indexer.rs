@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     env,
     fs::File,
     io::{BufRead, BufReader},
@@ -9,6 +10,8 @@ use dotenvy::dotenv;
 use sfs_product_assistant::{
     config::Config, embedding::EmbeddingEngine, models::DocumentChunk, qdrant::QdrantStore,
 };
+
+const MAX_IDENTICAL_COPIES: usize = 2;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -36,6 +39,22 @@ async fn main() -> Result<()> {
     if chunks.is_empty() {
         bail!("no non-empty chunks in input");
     }
+
+    // Boilerplate such as warranty terms repeats verbatim across hundreds of
+    // documents and would crowd out product facts in retrieval; keep at most
+    // two copies of any identical text.
+    let before = chunks.len();
+    let mut copies: HashMap<String, usize> = HashMap::new();
+    chunks.retain(|chunk| {
+        let count = copies.entry(chunk.text.trim().to_string()).or_default();
+        *count += 1;
+        *count <= MAX_IDENTICAL_COPIES
+    });
+    println!(
+        "Skipped {} repeated chunks; indexing {}",
+        before - chunks.len(),
+        chunks.len()
+    );
 
     // The embedder pads each batch to its longest text, so batching chunks of
     // similar length avoids wasted work. Point IDs are deterministic, so the
