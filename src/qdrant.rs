@@ -636,14 +636,38 @@ fn asks_for_paperwork(question: &str) -> bool {
         .any(|term| words.iter().any(|w| w.starts_with(term)))
 }
 
-/// Moves paperwork behind technical documents, keeping each group's order.
-fn prefer_technical(points: Vec<Value>, keep_order: bool) -> Vec<Value> {
-    if keep_order {
-        return points;
+/// Ranks current official documents first: 0 = catalogues, product sheets
+/// and installation guidance, 1 = other material, 2 = the archive of flat-roof
+/// info bulletins (2015-2024), 3 = warranties, declarations and certificates.
+fn source_tier(source: &str, wants_paperwork: bool) -> u8 {
+    let lower = source.to_lowercase();
+    if is_paperwork(&lower) {
+        return if wants_paperwork { 1 } else { 3 };
     }
-    let (paperwork, technical): (Vec<Value>, Vec<Value>) =
-        points.into_iter().partition(|p| is_paperwork(source_of(p)));
-    technical.into_iter().chain(paperwork).collect()
+    if [
+        "catalogues/",
+        "product sheets/",
+        "hardboard recommendations/",
+        "operating instructions/",
+        "isoweld pull-through",
+        "partial safety factors",
+        "eta/",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+    {
+        0
+    } else if lower.starts_with("fr infos/") {
+        2
+    } else {
+        1
+    }
+}
+
+/// Stable reorder by source tier, so within a tier the search ranking holds.
+fn prefer_technical(mut points: Vec<Value>, wants_paperwork: bool) -> Vec<Value> {
+    points.sort_by_key(|p| source_tier(source_of(p), wants_paperwork));
+    points
 }
 
 /// Product codes in a question: hyphenated tokens with letters and digits,
@@ -784,6 +808,34 @@ mod tests {
         assert!(asks_for_paperwork("Which warranty applies to isotak?"));
         assert!(!asks_for_paperwork("isofast is a full metallic system"));
         assert!(!asks_for_paperwork("Welche Drehzahl für Holz?"));
+    }
+
+    #[test]
+    fn ranks_current_official_documents_first() {
+        use super::source_tier;
+        assert_eq!(
+            source_tier("Catalogues/DE/SFS_Flachdach_Katalog_2025_DE_WEB.pdf", false),
+            0
+        );
+        assert_eq!(
+            source_tier(
+                "Product Sheets/02 Fasteners/BS-6.1_Product Sheet_EN_V3.01.pdf",
+                false
+            ),
+            0
+        );
+        assert_eq!(
+            source_tier("FR Infos/2017/2017_001_Flat Roof Catalogue/x.pdf", false),
+            2
+        );
+        assert_eq!(
+            source_tier("Warranties/10 Years/Fasteners/WD-10.pdf", false),
+            3
+        );
+        assert_eq!(
+            source_tier("DoPs/Fasteners/BS-6,1_Declaration of Performance.pdf", true),
+            1
+        );
     }
 
     #[test]
