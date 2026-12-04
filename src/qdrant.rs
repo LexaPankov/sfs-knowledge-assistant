@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 use crate::{
     config::Config,
     embedding::{EmbeddingPair, SparseVector},
-    models::{DocumentChunk, RetrievedChunk, compact_table_text},
+    models::{DocumentChunk, RetrievedChunk, TableBlock},
 };
 
 #[derive(Clone)]
@@ -369,7 +369,7 @@ impl QdrantStore {
         let path = format!("/collections/{}/points/scroll", self.collection);
         let body = json!({
             "limit": 400,
-            "with_payload": ["text", "location", "chunk_id", "title", "language", "source"],
+            "with_payload": ["text", "location", "table_blocks", "title", "language", "source"],
             "with_vector": false,
             "filter": { "must": [
                 { "key": "corpus_version", "match": { "value": self.corpus_version } },
@@ -389,30 +389,58 @@ impl QdrantStore {
             );
         }
         let value: Value = response.json().await?;
-        let mut parts: Vec<(usize, String, String)> = value
+        // Each table is printed whole, once, where its first row chunk sits;
+        // text chunks keep their own text. Ordered by page, then first row.
+        let mut printed_tables = HashSet::new();
+        let mut parts: Vec<(usize, usize, String)> = Vec::new();
+        for point in value
             .pointer("/result/points")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|point| {
-                let payload = point.get("payload")?;
-                let location = payload.get("location")?.as_str()?.to_string();
-                let text = payload.get("text")?.as_str()?;
-                let chunk_id = payload
-                    .get("chunk_id")
+        {
+            let Some(payload) = point.get("payload") else {
+                continue;
+            };
+            let location = payload
+                .get("location")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let tables: Vec<TableBlock> = payload
+                .get("table_blocks")
+                .and_then(|blocks| serde_json::from_value(blocks.clone()).ok())
+                .unwrap_or_default();
+            let body = if tables.is_empty() {
+                payload
+                    .get("text")
                     .and_then(Value::as_str)
-                    .unwrap_or_default();
-                Some((
-                    first_page(&location),
-                    format!("{chunk_id}"),
-                    format!("[{location}]\n{}", compact_table_text(text)),
-                ))
-            })
-            .collect();
+                    .unwrap_or_default()
+                    .to_string()
+            } else {
+                tables
+                    .iter()
+                    .filter(|table| printed_tables.insert(table.id.clone()))
+                    .map(TableBlock::compact_text)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            if body.trim().is_empty() {
+                continue;
+            }
+            parts.push((
+                first_page(&location),
+                first_row(&location),
+                format!(
+                    "[{}]\n{body}",
+                    location.split(", table").next().unwrap_or(&location)
+                ),
+            ));
+        }
         if parts.is_empty() {
             return Ok(None);
         }
-        parts.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        parts.sort_by_key(|(page, row, _)| (*page, *row));
         let text = parts
             .iter()
             .map(|(_, _, text)| text.as_str())
@@ -542,6 +570,15 @@ impl QdrantStore {
 
 const CODE_SLOTS: usize = 3;
 const MAX_DOCUMENT_CHARS: usize = 14_000;
+
+/// "Page 2, table rows 10-17" → 10; 0 for text chunks.
+fn first_row(location: &str) -> usize {
+    location
+        .split_once("rows ")
+        .and_then(|(_, rows)| rows.split('-').next())
+        .and_then(|row| row.trim().parse().ok())
+        .unwrap_or(0)
+}
 
 /// "Page 5, table rows 2-8" → 5; 0 when there is no page.
 fn first_page(location: &str) -> usize {
