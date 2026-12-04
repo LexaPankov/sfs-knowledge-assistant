@@ -217,7 +217,7 @@ async fn run_query(
             verifier_used: false,
             corpus_version: state.config.corpus_version.clone(),
             request_id: Uuid::new_v4().to_string(),
-            model: "rule".to_string(),
+            model: "SFS rules · no model call".to_string(),
         });
     }
 
