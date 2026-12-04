@@ -331,8 +331,11 @@ async fn run_query(
 
     // A deterministic guard for what the model checks least reliably: values
     // borrowed from a similarly named product's table row.
-    if matches!(&status, AnswerStatus::Answered) {
-        let issues = misattributed_values(&answer, &sources);
+    // Comparisons only: there several similarly named products meet in one
+    // answer. In other answers table first columns are often categories
+    // ("concrete substrate"), which would raise false alarms.
+    if mode == "compare" && matches!(&status, AnswerStatus::Answered) {
+        let issues = misattributed_values(question, &answer, &sources);
         if !issues.is_empty() {
             tracing::warn!(
                 ?issues,
@@ -426,7 +429,8 @@ fn extract_source_ids(answer: &str) -> Vec<String> {
 /// Values (cell texts with a digit) that the answer ties to a product, but
 /// which the sources' tables only show in other products' rows. A clause
 /// that names no product, or a value no table contains, is not judged.
-fn misattributed_values(answer: &str, sources: &[RetrievedChunk]) -> Vec<String> {
+fn misattributed_values(question: &str, answer: &str, sources: &[RetrievedChunk]) -> Vec<String> {
+    let question = question.to_lowercase();
     // product (lower case) → values in its row
     let mut rows: Vec<(String, Vec<String>)> = Vec::new();
     for table in sources.iter().flat_map(|source| &source.table_blocks) {
@@ -447,7 +451,12 @@ fn misattributed_values(answer: &str, sources: &[RetrievedChunk]) -> Vec<String>
                 .iter()
                 .filter(|cell| cell.column != name.column)
                 .map(|cell| cell.text.trim().to_lowercase())
-                .filter(|value| value.len() >= 2 && value.chars().any(|c| c.is_ascii_digit()))
+                // Bare integers ("50") recur across rows and prove nothing.
+                .filter(|value| {
+                    value.len() >= 2
+                        && value.chars().any(|c| c.is_ascii_digit())
+                        && !value.chars().all(|c| c.is_ascii_digit())
+                })
                 .collect();
             rows.push((product, values));
         }
@@ -461,7 +470,8 @@ fn misattributed_values(answer: &str, sources: &[RetrievedChunk]) -> Vec<String>
         let named: Vec<&str> = rows
             .iter()
             .map(|(product, _)| product.as_str())
-            .filter(|product| contains_name(clause, product))
+            // Only products the question asks about are judged.
+            .filter(|product| contains_name(clause, product) && contains_name(&question, product))
             .collect();
         if named.is_empty() {
             continue;
@@ -624,11 +634,20 @@ mod tests {
         ];
         let wrong = "Board A is 12.5 mm and weighs 10.2 kg/m². The fire class for Board A is A2-s1,d0 and for Board B is A1.";
         assert_eq!(
-            misattributed_values(wrong, &sources),
+            misattributed_values("Compare Board A and Board B.", wrong, &sources),
             vec!["a1 belongs to panel b", "a2-s1,d0 belongs to panel a"]
         );
         let right = "Board A is 12.5 mm and weighs 10.2 kg/m²; Board B is 15 mm and weighs 12.4 kg/m². Panel A has fire class A2-s1,d0.";
-        assert!(misattributed_values(right, &sources).is_empty());
+        assert!(misattributed_values("Compare Board A and Board B.", right, &sources).is_empty());
+        // Products the question does not ask about, and bare integers, are not judged.
+        assert!(
+            misattributed_values("Compare Board A and Board B.", "Panel A is A1.", &sources)
+                .is_empty()
+        );
+        assert!(
+            misattributed_values("Compare Board A and Board B.", "Board A: 15 mm", &sources)
+                .is_empty()
+        );
     }
 
     #[test]
