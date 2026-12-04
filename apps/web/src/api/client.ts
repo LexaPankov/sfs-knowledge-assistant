@@ -1,8 +1,9 @@
 import { mockAsk, mockHealth } from "./mock";
 import type { AskHandlers, Final, Health, Source, Status } from "./types";
 
-// VITE_USE_MOCK=1 → built-in mock, no backend needed. 0 → the Rust API (src/api.rs).
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== "0";
+// VITE_USE_MOCK=1 → built-in mock, no backend needed. Otherwise the Rust API
+// (src/api.rs), so a plain `npm run build` served by Axum talks to the backend.
+export const USE_MOCK = import.meta.env.VITE_USE_MOCK === "1";
 const BASE = import.meta.env.VITE_API_BASE ?? "";
 
 // ---- shapes returned by the Rust backend (src/models.rs) ----
@@ -17,6 +18,7 @@ interface RustAskResponse {
   verifier_used: boolean;
   corpus_version: string;
   request_id: string;
+  model?: string;
 }
 
 const STATUS_MAP: Record<RustStatus, Status> = {
@@ -98,7 +100,7 @@ export async function ask(question: string, h: AskHandlers, signal: AbortSignal)
       timings: { total_ms: r.latency_ms },
       cache_hit: r.cached,
       verified: r.verifier_used,
-      model: "apertus-v1-5-70b",
+      model: r.model || "apertus-v1-5-70b",
       corpus_version: r.corpus_version,
     };
     h.onFinal(final);

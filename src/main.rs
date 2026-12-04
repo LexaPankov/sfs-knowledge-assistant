@@ -6,7 +6,7 @@ use axum::{
 };
 use sfs_product_assistant::{
     apertus::ApertusClient,
-    api::{AppState, ask, compare, health},
+    api::{AppState, ask, compare, health, source_file},
     cache::AnswerCache,
     config::Config,
     embedding::EmbeddingEngine,
@@ -39,13 +39,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(health))
         .route("/api/v1/ask", post(ask))
         .route("/api/v1/compare", post(compare))
-        .fallback_service(ServeDir::new("web").append_index_html_on_directories(true))
+        .route("/api/v1/files/{*path}", get(source_file))
+        .fallback_service(ServeDir::new(&config.web_dir).append_index_html_on_directories(true))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
     let address = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = tokio::net::TcpListener::bind(address).await?;
-    tracing::info!(%address, "SFS Product Knowledge Assistant listening");
+    tracing::info!(%address, web_dir = %config.web_dir.display(), "SFS Product Knowledge Assistant listening");
     axum::serve(listener, app).await?;
     Ok(())
 }
