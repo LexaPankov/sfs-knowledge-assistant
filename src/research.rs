@@ -174,12 +174,27 @@ struct Verdicts {
 
 #[derive(Deserialize)]
 struct Verdict {
+    #[serde(deserialize_with = "number_or_string")]
     claim: usize,
     verdict: String,
     #[serde(default)]
     supporting: Vec<String>,
     #[serde(default)]
     explanation: String,
+}
+
+/// Accepts 3 or "3": models are not consistent about JSON number types.
+fn number_or_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    value
+        .as_u64()
+        .map(|n| n as usize)
+        .or_else(|| {
+            value
+                .as_str()
+                .and_then(|s| s.trim().trim_start_matches('#').parse().ok())
+        })
+        .ok_or_else(|| serde::de::Error::custom("claim number"))
 }
 
 impl ResearchService {
@@ -661,7 +676,7 @@ Return only JSON: {"verdicts": [...]}."#;
             .enumerate()
             .map(|(index, claim)| {
                 let verdict = by_claim.get(&(index + 1));
-                let evidence = candidates[index]
+                let evidence: Vec<ReferenceRef> = candidates[index]
                     .iter()
                     .enumerate()
                     .map(|(slot, reference_index)| {
@@ -676,17 +691,33 @@ Return only JSON: {"verdicts": [...]}."#;
                         }
                     })
                     .collect();
+                let kind = if claim.kind == "finding" {
+                    "finding"
+                } else {
+                    "background"
+                };
+                let supported_by_any = evidence.iter().any(|r: &ReferenceRef| r.supports);
+                let mut verdict_text = verdict
+                    .map(|v| normalize_verdict(&v.verdict))
+                    .unwrap_or_else(|| "insufficient_evidence".to_string());
+                // Support needs a supporting work; a paper's own result cannot be
+                // confirmed by earlier work, only contradicted.
+                if matches!(verdict_text.as_str(), "supported" | "partially_supported")
+                    && !supported_by_any
+                {
+                    verdict_text = "insufficient_evidence".to_string();
+                }
+                if kind == "finding" && verdict_text != "contradicted" {
+                    verdict_text = "own_result".to_string();
+                }
+                let explanation = verdict
+                    .map(|v| name_references(&v.explanation, &evidence))
+                    .unwrap_or_default();
                 ClaimCheck {
                     claim: claim.claim.clone(),
-                    kind: if claim.kind.is_empty() {
-                        "background".to_string()
-                    } else {
-                        claim.kind.clone()
-                    },
-                    verdict: verdict
-                        .map(|v| normalize_verdict(&v.verdict))
-                        .unwrap_or_else(|| "insufficient_evidence".to_string()),
-                    explanation: verdict.map(|v| v.explanation.clone()).unwrap_or_default(),
+                    kind: kind.to_string(),
+                    verdict: verdict_text,
+                    explanation,
                     evidence,
                 }
             })
@@ -781,6 +812,21 @@ fn abstract_from(work: &Value) -> String {
         .map(|(_, w)| w)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Replaces the prompt's "R1".."R3" labels with short titles of the works.
+fn name_references(text: &str, evidence: &[ReferenceRef]) -> String {
+    let mut out = text.to_string();
+    for (slot, reference) in evidence.iter().enumerate().rev() {
+        let short: String = reference
+            .title
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .join(" ");
+        out = out.replace(&format!("R{}", slot + 1), &format!("“{short}”"));
+    }
+    out
 }
 
 fn normalize_verdict(value: &str) -> String {
@@ -912,6 +958,24 @@ mod tests {
             "10.48550/arxiv.2301.12345"
         );
         assert!(normalize_doi("not a paper").is_none());
+    }
+
+    #[test]
+    fn names_references_and_reads_string_claim_numbers() {
+        use super::{ReferenceRef, Verdicts, name_references};
+        let refs = vec![ReferenceRef {
+            title: "Convolutional Sequence to Sequence Learning".into(),
+            doi: None,
+            year: None,
+            supports: true,
+        }];
+        assert_eq!(
+            name_references("R1 uses attention.", &refs),
+            "“Convolutional Sequence to Sequence Learning” uses attention."
+        );
+        let parsed: Verdicts =
+            serde_json::from_str(r#"{"verdicts":[{"claim":"2","verdict":"supported"}]}"#).unwrap();
+        assert_eq!(parsed.verdicts[0].claim, 2);
     }
 
     #[test]
