@@ -4,6 +4,7 @@
 
 import json
 import os
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import mlx.core as mx
@@ -16,6 +17,10 @@ MODEL_PATH = os.environ.get(
 HOST = os.environ.get("SFS_EMBEDDING_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SFS_EMBEDDING_PORT", "8081"))
 MODEL, TOKENIZER = load(MODEL_PATH)
+# MLX is not safe to drive from several request threads at once: concurrent
+# generate() calls can stall each other indefinitely. Requests are still
+# accepted concurrently but embedded one at a time.
+GENERATE_LOCK = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,10 +34,12 @@ class Handler(BaseHTTPRequestHandler):
             texts = body.get("texts")
             if not isinstance(texts, list) or not all(isinstance(x, str) for x in texts):
                 raise ValueError("texts must be an array of strings")
-            output = generate(MODEL, TOKENIZER, texts, max_length=512)
-            vectors = output.text_embeds
-            mx.eval(vectors)
-            response = json.dumps({"vectors": vectors.tolist()}).encode()
+            with GENERATE_LOCK:
+                output = generate(MODEL, TOKENIZER, texts, max_length=512)
+                vectors = output.text_embeds
+                mx.eval(vectors)
+                payload = vectors.tolist()
+            response = json.dumps({"vectors": payload}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response)))
