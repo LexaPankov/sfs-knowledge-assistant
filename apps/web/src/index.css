@@ -1,13 +1,56 @@
+@import "@fontsource-variable/archivo/standard.css";
 @import "tailwindcss";
 
-:root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  -webkit-font-smoothing: antialiased;
+/* Evidence Hub design tokens — Swiss International Style.
+   Red has one meaning: "does not hold up" (unverified, unsupported, changed). */
+@theme {
+  --color-ink: #000000;
+  --color-paper: #ffffff;
+  --color-mute: #6e6e6e;
+  --color-line: #d6d6d3;
+  --color-wash: #f0f0ee;
+  --color-signal: #e2001a;
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-/* highlighted values on the cited PDF page */
+:root {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 0;
+}
+
+/* Wide, heavy grotesque for display type */
+.display {
+  font-stretch: 118%;
+  font-weight: 760;
+  letter-spacing: -0.025em;
+  line-height: 0.98;
+}
+.display-m {
+  font-stretch: 112%;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.08;
+}
+
+/* Section rule: the Swiss device that replaces cards */
+.rule {
+  border-top: 3px solid var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+}
+
+/* highlighted values on the cited PDF page (SFS module) */
 .pdf-hl {
   background: rgb(250 204 21 / 0.55);
   color: transparent;
   border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

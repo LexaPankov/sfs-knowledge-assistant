@@ -1,5 +1,6 @@
 pub mod apertus;
 pub mod api;
+pub mod audit;
 pub mod cache;
 pub mod config;
 pub mod embedding;

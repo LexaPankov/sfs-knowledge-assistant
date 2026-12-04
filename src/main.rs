@@ -6,6 +6,7 @@ use axum::{
 };
 use sfs_product_assistant::{
     apertus::ApertusClient,
+    audit,
     api::{
         AppState, ask, compare, health, research_check, research_pledge, research_pledges,
         research_proof, source_file,
@@ -70,6 +71,8 @@ async fn main() -> anyhow::Result<()> {
             get(research_pledges).post(research_pledge),
         )
         .route("/api/v1/research/proofs/{sha256}", get(research_proof))
+        // Document audit by upload (src/audit.rs): audit, verify, demo funding
+        .nest_service("/api/v1/audit", audit::router(Arc::clone(&config))?)
         .fallback_service(ServeDir::new(&config.web_dir).append_index_html_on_directories(true))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
