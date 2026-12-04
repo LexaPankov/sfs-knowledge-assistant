@@ -116,6 +116,32 @@ def normalize(text):
     return re.sub(r"[^a-z0-9]+", " ", str(text).lower().replace(",", ".")).strip()
 
 
+CODE = re.compile(r"\b[A-Z][A-Za-z0-9/]*-[A-Za-z0-9,.\-×x/]*\d[A-Za-z0-9,.\-×x/]*")
+MATERIAL = re.compile(r"\b\d{7}\b")
+
+
+def exact_tokens(text):
+    """Product codes and 7-digit material numbers, normalised so that
+    'BS-6,1 x 300', 'BS-6.1×300' and 'bs-6,1×300' compare equal."""
+    text = str(text or "")
+    tokens = set(MATERIAL.findall(text))
+    for code in CODE.findall(text):
+        code = code.rstrip(".,;:").lower().replace("x", "×").replace(".", ",")
+        if len(code) >= 4 and not code.startswith("art,-nr"):
+            tokens.add(code)
+    return tokens
+
+
+def exact_check(reference, answer):
+    """Share of the reference's codes and material numbers found in the answer."""
+    expected = exact_tokens(reference)
+    if not expected:
+        return None, [], []
+    found = exact_tokens(answer)
+    missing = sorted(expected - found)
+    return round(1 - len(missing) / len(expected), 2), sorted(expected), missing
+
+
 def gold_document_hit(source_of_truth, citations):
     """True if a cited file name shares the distinctive tokens of the gold document."""
     gold = str(source_of_truth or "").split("|")[0]
@@ -222,6 +248,15 @@ def main():
             row["status_ok"] = row["status"] in EXPECTED_STATUS.get(expected, {"answered"})
             if expected == "answer" and item.get("Source of truth"):
                 row["gold_doc_cited"] = gold_document_hit(item["Source of truth"], citations)
+            # Exact, model-free check of codes and material numbers.
+            if expected == "answer":
+                reference = " ".join(
+                    str(item.get(k) or "") for k in ("Expected answer", "Reviewed answer", "Must-have facts")
+                )
+                recall, wanted, missing = exact_check(reference, row["answer"])
+                if recall is not None:
+                    row["exact_recall"] = recall
+                    row["exact_missing"] = " ".join(missing)
             if args.judge and row["status"] != "error":
                 try:
                     verdict = judge(item, result)
@@ -236,7 +271,8 @@ def main():
             f"{row['id']:8} {str(row['status']):20} {row['latency_ms']:>6} ms"
             + (f"  status_ok={row.get('status_ok')}" if "status_ok" in row else "")
             + (f"  gold={row['gold_doc_cited']}" if "gold_doc_cited" in row else "")
-            + (f"  judge={row['judge']}" if "judge" in row else ""),
+            + (f"  judge={row['judge']}" if "judge" in row else "")
+            + (f"  exact={row['exact_recall']}" if "exact_recall" in row else ""),
             flush=True,
         )
 
@@ -258,6 +294,10 @@ def main():
         summary["latency_max_ms"] = ordered[-1]
     if not args.no_score:
         summary["status_ok"] = sum(bool(r.get("status_ok")) for r in rows)
+        exact = [r["exact_recall"] for r in rows if "exact_recall" in r]
+        if exact:
+            summary["exact_recall_mean"] = round(sum(exact) / len(exact), 2)
+            summary["exact_full_match"] = f"{sum(e == 1 for e in exact)}/{len(exact)}"
         gold = [r["gold_doc_cited"] for r in rows if r.get("gold_doc_cited") is not None]
         if gold:
             summary["gold_doc_cited"] = f"{sum(gold)}/{len(gold)}"

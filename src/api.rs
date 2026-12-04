@@ -260,7 +260,12 @@ async fn run_query(
         .map_err(|error| internal_error(error, lang))?;
     // Deterministic selections from product tables come first; retrieval
     // fills the remaining slots.
-    let facts = state.knowledge.facts(question);
+    let mut facts = state.knowledge.facts(question);
+    match state.qdrant.document_wide(question).await {
+        Ok(Some(document)) => facts.push(document),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(error = %format!("{error:#}"), "document-wide read failed"),
+    }
     let candidates: Vec<RetrievedChunk> = facts.into_iter().chain(candidates).collect();
     let sources = if state.config.rerank_enabled && candidates.len() > CONTEXT_SOURCES {
         match state
@@ -350,6 +355,19 @@ async fn run_query(
             answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
         }
     }
+
+    // One line per answer to locate run-to-run differences: same query and
+    // retrieval hashes with a different answer hash point at generation.
+    let source_ids: Vec<&str> = sources.iter().map(|source| source.id.as_str()).collect();
+    tracing::info!(
+        query_hash = %short_hash(question),
+        retrieval_hash = %short_hash(&source_ids.join("|")),
+        prompt_version = PROMPT_VERSION,
+        model = %state.config.llm_name,
+        status = ?status,
+        answer_hash = %short_hash(&answer),
+        "answer trace"
+    );
 
     let citations = citations_for(&sources, &citation_ids);
     let response = AskResponse {
@@ -511,6 +529,13 @@ fn contains_name(text: &str, name: &str) -> bool {
         !before.is_some_and(char::is_alphanumeric)
             && !after.is_some_and(|c| c.is_alphanumeric() || c == '-')
     })
+}
+
+/// Bump when prompts or source rendering change, so traces stay comparable.
+const PROMPT_VERSION: &str = "v13";
+
+fn short_hash(text: &str) -> String {
+    crate::timestamp::sha256_hex(text.as_bytes())[..12].to_string()
 }
 
 const CONTEXT_SOURCES: usize = 8;

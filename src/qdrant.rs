@@ -294,7 +294,7 @@ impl QdrantStore {
             .map(source_of)
             .find(|source| source.to_lowercase().contains("product sheet"))
         {
-            if let Some(document) = self.whole_document(sheet).await? {
+            if let Some(document) = self.whole_document(sheet, false).await? {
                 seen.insert(format!("doc:{sheet}"));
                 results.push(document);
                 limit = limit.saturating_sub(2).max(results.len());
@@ -372,7 +372,10 @@ impl QdrantStore {
 
     /// All chunks of one document in page order, condensed into a single
     /// source. `None` when the document is too large to pass whole.
-    async fn whole_document(&self, source: &str) -> Result<Option<RetrievedChunk>> {
+    /// `wide`: document-wide questions. Every chunk of the document is kept;
+    /// if the document exceeds the budget, each part is shortened rather than
+    /// parts dropped, and the text states its coverage.
+    async fn whole_document(&self, source: &str, wide: bool) -> Result<Option<RetrievedChunk>> {
         let path = format!("/collections/{}/points/scroll", self.collection);
         let body = json!({
             "limit": 400,
@@ -448,13 +451,45 @@ impl QdrantStore {
             return Ok(None);
         }
         parts.sort_by_key(|(page, row, _)| (*page, *row));
-        let text = parts
+        let full_len: usize = parts.iter().map(|(_, _, text)| text.len()).sum();
+        if !wide && full_len > MAX_DOCUMENT_CHARS {
+            return Ok(None);
+        }
+        let per_part = if wide && full_len > WIDE_DOCUMENT_CHARS {
+            Some(WIDE_DOCUMENT_CHARS / parts.len().max(1))
+        } else {
+            None
+        };
+        let mut text = parts
             .iter()
-            .map(|(_, _, text)| text.as_str())
+            .map(|(_, _, text)| match per_part {
+                Some(limit) if text.len() > limit => {
+                    let mut end = limit;
+                    while !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    format!("{} [...]", &text[..end])
+                }
+                _ => text.clone(),
+            })
             .collect::<Vec<_>>()
             .join("\n\n");
-        if text.len() > MAX_DOCUMENT_CHARS {
-            return Ok(None);
+        if wide {
+            let pages: std::collections::BTreeSet<usize> = parts
+                .iter()
+                .map(|(page, _, _)| *page)
+                .filter(|p| *p > 0)
+                .collect();
+            text = format!(
+                "Coverage: all {} parts of this document ({} pages) are included{}. Answer \"which/all\" questions from the complete document and say so.\n\n{text}",
+                parts.len(),
+                pages.len(),
+                if per_part.is_some() {
+                    ", each shortened to its beginning"
+                } else {
+                    ""
+                }
+            );
         }
         let pages: Vec<usize> = parts
             .iter()
@@ -488,6 +523,51 @@ impl QdrantStore {
             score: 1.0,
             table_blocks: Vec::new(),
         }))
+    }
+
+    /// Document-wide mode: the question enumerates something about one
+    /// product's document (e.g. the languages of its declaration of
+    /// performance); returns that whole document with a coverage note.
+    pub async fn document_wide(&self, question: &str) -> Result<Option<RetrievedChunk>> {
+        let Some(kind) = document_wide_type(question) else {
+            return Ok(None);
+        };
+        let codes = product_codes(question);
+        if codes.is_empty() {
+            return Ok(None);
+        }
+        let titles = self.titles.get_or_try_init(|| self.load_titles()).await?;
+        let Some(title) = titles
+            .iter()
+            .find(|title| title_names_code(title, &codes) && title.to_lowercase().contains(kind))
+        else {
+            return Ok(None);
+        };
+        // Titles are file stems; look the source up by title.
+        let path = format!("/collections/{}/points/scroll", self.collection);
+        let body = json!({
+            "limit": 1,
+            "with_payload": ["source"],
+            "with_vector": false,
+            "filter": { "must": [
+                { "key": "corpus_version", "match": { "value": self.corpus_version } },
+                { "key": "title", "match": { "value": title } }
+            ] }
+        });
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .json(&body)
+            .send()
+            .await
+            .context("looking up a document by title")?;
+        let value: Value = response.json().await?;
+        let Some(source) = value
+            .pointer("/result/points/0/payload/source")
+            .and_then(Value::as_str)
+        else {
+            return Ok(None);
+        };
+        self.whole_document(source, true).await
     }
 
     /// Dense search within the current (2025) catalogues.
@@ -607,6 +687,58 @@ fn mentions_system(question: &str) -> bool {
         .any(|system| lower.contains(system))
 }
 const MAX_DOCUMENT_CHARS: usize = 14_000;
+const WIDE_DOCUMENT_CHARS: usize = 40_000;
+
+/// "Which/all/every" questions that name a document type of a product.
+fn document_wide_type(question: &str) -> Option<&'static str> {
+    let lower = question.to_lowercase();
+    let enumerates = [
+        "which languages",
+        "what languages",
+        "welche sprachen",
+        "welchen sprachen",
+        "quelles langues",
+        "quelle lingue",
+        "in which",
+        "alle ",
+        "all ",
+        "every",
+        "list",
+        "liste",
+        "tous",
+        "tutti",
+        "tutte",
+    ]
+    .iter()
+    .any(|term| lower.contains(term));
+    if !enumerates {
+        return None;
+    }
+    [
+        (
+            &[
+                "declaration of performance",
+                "leistungserklärung",
+                "déclaration des performances",
+                "dichiarazione di prestazione",
+                "dop",
+            ][..],
+            "declaration of performance",
+        ),
+        (
+            &[
+                "product sheet",
+                "datenblatt",
+                "fiche produit",
+                "scheda prodotto",
+            ][..],
+            "product sheet",
+        ),
+    ]
+    .iter()
+    .find(|(terms, _)| terms.iter().any(|term| lower.contains(term)))
+    .map(|(_, kind)| *kind)
+}
 
 /// "Page 2, table rows 10-17" → 10; 0 for text chunks.
 fn first_row(location: &str) -> usize {
@@ -887,6 +1019,29 @@ mod tests {
         assert_eq!(
             source_tier("DoPs/Fasteners/BS-6,1_Declaration of Performance.pdf", true),
             1
+        );
+    }
+
+    #[test]
+    fn detects_document_wide_questions() {
+        use super::document_wide_type;
+        assert_eq!(
+            document_wide_type(
+                "In which languages is the Declaration of Performance for the BS-6,1 available?"
+            ),
+            Some("declaration of performance")
+        );
+        assert_eq!(
+            document_wide_type("What is the pull-out value of BS-6,1?"),
+            None
+        );
+        assert_eq!(
+            document_wide_type("Which product sheet describes BS-6,1?"),
+            None
+        );
+        assert_eq!(
+            document_wide_type("List all accessories in the product sheet of BS-6,1."),
+            Some("product sheet")
         );
     }
 

@@ -42,6 +42,12 @@ struct ClampRow {
 struct Variant {
     code: String,
     material_no: String,
+    #[serde(default)]
+    length_mm: Option<u32>,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    page: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +86,9 @@ impl Knowledge {
         let lower = question.to_lowercase();
         let concepts = concepts(&lower);
         let mut facts = Vec::new();
+        if let Some(fact) = self.variant_check(question) {
+            facts.push(fact);
+        }
         if let Some(fact) = self.clamping_selection(&lower) {
             facts.push(fact);
         }
@@ -321,12 +330,85 @@ impl Knowledge {
         Some(fact_chunk("application", text, &first.source, first.page))
     }
 
+    /// A product code with a length ("BS-6,1×320"): confirms the variant with
+    /// its material number, or states that the product sheet lists no such
+    /// length and which lengths exist, instead of letting a false premise stand.
+    fn variant_check(&self, question: &str) -> Option<RetrievedChunk> {
+        for word in question.split_whitespace() {
+            let asked = normalize_variant(word.trim_matches(|c: char| !c.is_alphanumeric()));
+            let Some((base, length)) = asked.split_once('×') else {
+                continue;
+            };
+            if base.len() < 3 || length.is_empty() || !length.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let family: Vec<&Variant> = self
+                .variants
+                .iter()
+                .filter(|v| normalize_variant(&v.code).starts_with(&format!("{base}×")))
+                .collect();
+            let Some(first) = family.first() else {
+                continue;
+            };
+            if let Some(found) = family.iter().find(|v| normalize_variant(&v.code) == asked) {
+                let text = format!(
+                    "SFS product data (product range table, {} page {}): {} exists, material no. {}.",
+                    short_source(&found.source),
+                    found.page.unwrap_or_default(),
+                    found.code,
+                    found.material_no
+                );
+                return Some(fact_chunk("variant", text, &found.source, found.page));
+            }
+            let mut lengths: Vec<u32> = family.iter().filter_map(|v| v.length_mm).collect();
+            lengths.sort_unstable();
+            lengths.dedup();
+            let listed: Vec<String> = family
+                .iter()
+                .map(|v| format!("{} (material no. {})", v.code, v.material_no))
+                .collect();
+            let text = format!(
+                "SFS product data (product range table, {} page {}): {word} is not a documented variant; the product range lists no {length} mm length. Documented lengths: {} mm ({}). Do not give a material number for {word}; name the nearest documented lengths instead.",
+                short_source(&first.source),
+                first.page.unwrap_or_default(),
+                lengths
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                listed.join(", "),
+                word = word.trim_matches(|c: char| !c.is_alphanumeric()),
+            );
+            return Some(fact_chunk("variant", text, &first.source, first.page));
+        }
+        None
+    }
+
     fn material_no(&self, code: &str) -> Option<String> {
         self.variants
             .iter()
             .find(|variant| variant.code == code)
             .map(|variant| variant.material_no.clone())
     }
+}
+
+/// "BS-6.1x320" / "bs-6,1×320" → "bs-6,1×320".
+fn normalize_variant(code: &str) -> String {
+    let lower = code.to_lowercase().replace('.', ",");
+    let chars: Vec<char> = lower.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let digit_before = i > 0 && chars[i - 1].is_ascii_digit();
+            let digit_after = chars.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+            if *c == 'x' && digit_before && digit_after {
+                '×'
+            } else {
+                *c
+            }
+        })
+        .collect()
 }
 
 fn fact_chunk(kind: &str, text: String, source: &str, page: Option<u32>) -> RetrievedChunk {
@@ -545,7 +627,12 @@ mod tests {
                 {"fastener": "TIA-T25-6,3×70", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 240, "min_mm": 250, "max_mm": 265, "source": "PS/TIA.pdf", "page": 2},
                 {"fastener": "ASTL50/160-250", "sleeves": ["ASTL50/160-250"], "sleeve_length_mm": 150, "min_mm": 160, "max_mm": 250, "source": "PS/ASTL.pdf", "page": 2}
             ],
-            "variants": [{"code": "TIA-T25-6,3×90", "material_no": "1748379"}, {"code": "FI-P-16,0-TPO", "material_no": "1326162"}],
+            "variants": [
+                {"code": "TIA-T25-6,3×90", "material_no": "1748379"},
+                {"code": "FI-P-16,0-TPO", "material_no": "1326162"},
+                {"code": "BS-6,1×280", "material_no": "2156412", "length_mm": 280, "source": "PS/BS.pdf", "page": 2},
+                {"code": "BS-6,1×300", "material_no": "2156413", "length_mm": 300, "source": "PS/BS.pdf", "page": 2}
+            ],
             "products": {
                 "DT-4,8": [{"description": "Carbon steel impact anchor for structural concrete substrates. To be combined with sleeves or stress plates.", "substrates": ["structural_concrete"], "membranes": [], "source": "PS/x.pdf", "page": 3, "listed_in": "FI-R-20n"}],
                 "LBS-8,0": [{"description": "Self-threading fastener for aerated concrete substrates.", "substrates": ["aerated_concrete"], "membranes": [], "source": "PS/y.pdf", "page": 3, "listed_in": "R50-LN"}],
@@ -602,6 +689,31 @@ mod tests {
         assert!(
             text.contains("DT-4,8") && text.contains("FI-R-20n") && text.contains("FI-P-16,0"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn rejects_undocumented_variants_and_confirms_documented_ones() {
+        let missing = kb().facts("Bitte die Materialnummer für die BS-6,1×320.");
+        assert!(
+            missing[0]
+                .text
+                .contains("BS-6,1×320 is not a documented variant"),
+            "{}",
+            missing[0].text
+        );
+        assert!(
+            missing[0].text.contains("280, 300 mm"),
+            "{}",
+            missing[0].text
+        );
+        let found = kb().facts("Material number of BS-6.1x300?");
+        assert!(
+            found[0]
+                .text
+                .contains("BS-6,1×300 exists, material no. 2156413"),
+            "{}",
+            found[0].text
         );
     }
 
