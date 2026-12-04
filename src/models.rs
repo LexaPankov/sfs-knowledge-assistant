@@ -217,6 +217,17 @@ impl TableBlock {
 }
 
 impl DocumentChunk {
+    /// Text sent to the embedder: the document title gives short chunks the
+    /// product context (e.g. "BS-6.1_Product Sheet_EN") they otherwise lack.
+    pub fn embedding_text(&self) -> String {
+        let text = self.retrieval_text();
+        if self.title.trim().is_empty() {
+            text
+        } else {
+            format!("Document: {}\n{}", self.title.trim(), text)
+        }
+    }
+
     pub fn retrieval_text(&self) -> String {
         if !self.table_blocks.is_empty() {
             // Table chunks carry their searchable signed rows in `text` and

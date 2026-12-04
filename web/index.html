@@ -30,12 +30,12 @@
         <textarea id="question" maxlength="1200" placeholder="For example: Which fastener is suitable for this application?" required></textarea>
         <div class="form-bottom">
           <label class="language-label" for="language">Answer language
-            <select id="language"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="it">Italiano</option><option value="ru">Русский</option></select>
+            <select id="language"><option value="auto" selected>Same as question</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="it">Italiano</option><option value="ru">Русский</option></select>
           </label>
           <button class="submit" id="submit" type="submit"><span>Get answer</span><span aria-hidden="true">↗</span></button>
         </div>
       </form>
-      <div class="suggestions"><span>Try:</span><button type="button">What installation details should I know?</button><button type="button">Compare two products</button></div>
+      <div class="suggestions"><span>Try:</span><button type="button" data-q="Welche Drehzahl und welches Gerät empfiehlt SFS zum Setzen der BS-6,1 in Holz?">BS-6,1 setting speed</button><button type="button" data-q="Which screws and sleeve can I use to fix a TPO membrane to concrete?">TPO on concrete</button><button type="button" data-mode="compare" data-q="Compare isofast, isotak and isoweld.">Compare isofast / isotak / isoweld</button></div>
     </section>
 
     <section class="result" id="result" aria-live="polite" hidden>

@@ -3,6 +3,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+const QUERY_INSTRUCTION: &str = "Given a question about SFS fastening products, retrieve the technical documentation passages that answer it";
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SparseVector {
     pub indices: Vec<usize>,
@@ -82,6 +84,16 @@ impl EmbeddingEngine {
             .into_iter()
             .next()
             .context("embedding service returned no vector")
+    }
+
+    /// Embeds a user question. Qwen3-Embedding expects an instruction prefix
+    /// on queries (documents are embedded without one); the sparse vector is
+    /// built from the bare question so exact product codes still match.
+    pub async fn embed_query(&self, question: &str) -> Result<EmbeddingPair> {
+        let instructed = format!("Instruct: {QUERY_INSTRUCTION}\nQuery: {question}");
+        let mut pair = self.embed_one(instructed).await?;
+        pair.sparse = lexical_vector(question);
+        Ok(pair)
     }
 }
 

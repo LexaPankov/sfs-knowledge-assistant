@@ -45,7 +45,7 @@ async fn main() -> Result<()> {
     let batches = chunks.chunks(batch_size);
     let batch_count = batches.len();
     for (index, batch) in batches.enumerate() {
-        let texts = batch.iter().map(DocumentChunk::retrieval_text).collect();
+        let texts = batch.iter().map(DocumentChunk::embedding_text).collect();
         let embeddings = embedder.embed_batch(texts).await?;
         store.upsert_batch(batch, &embeddings).await?;
         println!(
