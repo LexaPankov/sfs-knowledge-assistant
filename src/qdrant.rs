@@ -1,0 +1,229 @@
+use anyhow::{Context, Result, bail};
+use reqwest::{Client, StatusCode};
+use serde_json::{Value, json};
+
+use crate::{
+    config::Config,
+    embedding::EmbeddingPair,
+    models::{DocumentChunk, RetrievedChunk},
+};
+
+#[derive(Clone)]
+pub struct QdrantStore {
+    client: Client,
+    base_url: String,
+    api_key: Option<String>,
+    collection: String,
+    corpus_version: String,
+}
+
+impl QdrantStore {
+    pub fn new(config: &Config) -> Result<Self> {
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()?;
+        Ok(Self {
+            client,
+            base_url: config.qdrant_url.trim_end_matches('/').to_string(),
+            api_key: config.qdrant_api_key.clone(),
+            collection: config.qdrant_collection.clone(),
+            corpus_version: config.corpus_version.clone(),
+        })
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let mut request = self
+            .client
+            .request(method, format!("{}{}", self.base_url, path));
+        if let Some(key) = &self.api_key {
+            request = request.header("api-key", key);
+        }
+        request
+    }
+
+    pub async fn ensure_collection(&self) -> Result<()> {
+        let path = format!("/collections/{}", self.collection);
+        let response = self
+            .request(reqwest::Method::GET, &path)
+            .send()
+            .await
+            .context("connecting to Qdrant")?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        if response.status() != StatusCode::NOT_FOUND {
+            let body = response.text().await.unwrap_or_default();
+            bail!("Qdrant collection lookup failed: {body}");
+        }
+
+        let body = json!({
+            "vectors": {
+                "dense": { "size": 1024, "distance": "Cosine" }
+            },
+            "sparse_vectors": {
+                "sparse": {}
+            }
+        });
+        let response = self
+            .request(reqwest::Method::PUT, &path)
+            .json(&body)
+            .send()
+            .await
+            .context("creating Qdrant collection")?;
+        if !response.status().is_success() {
+            bail!(
+                "Qdrant collection create failed: {}",
+                response.text().await.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn upsert_batch(
+        &self,
+        chunks: &[DocumentChunk],
+        embeddings: &[EmbeddingPair],
+    ) -> Result<()> {
+        if chunks.len() != embeddings.len() {
+            bail!("chunk and embedding batch sizes differ");
+        }
+        if chunks.is_empty() {
+            return Ok(());
+        }
+        self.ensure_collection().await?;
+
+        let points: Vec<Value> = chunks
+            .iter()
+            .zip(embeddings)
+            .map(|(chunk, embedding)| {
+                let point_id = uuid::Uuid::new_v5(
+                    &uuid::Uuid::NAMESPACE_URL,
+                    format!("{}:{}:{}", self.corpus_version, chunk.source, chunk.id).as_bytes(),
+                );
+                json!({
+                    "id": point_id,
+                    "vector": {
+                        "dense": embedding.dense,
+                        "sparse": {
+                            "indices": embedding.sparse.indices,
+                            "values": embedding.sparse.values
+                        }
+                    },
+                    "payload": {
+                        "chunk_id": chunk.id,
+                        "text": chunk.text,
+                        "source": chunk.source,
+                        "title": chunk.title,
+                        "location": chunk.location,
+                        "language": chunk.language,
+                        "document_version": chunk.document_version,
+                        "corpus_version": self.corpus_version
+                    }
+                })
+            })
+            .collect();
+
+        let path = format!("/collections/{}/points?wait=true", self.collection);
+        let response = self
+            .request(reqwest::Method::PUT, &path)
+            .json(&json!({ "points": points }))
+            .send()
+            .await
+            .context("upserting points into Qdrant")?;
+        if !response.status().is_success() {
+            bail!(
+                "Qdrant upsert failed: {}",
+                response.text().await.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn search(&self, query: &EmbeddingPair, limit: usize) -> Result<Vec<RetrievedChunk>> {
+        let path = format!("/collections/{}/points/query", self.collection);
+        let filter = json!({
+            "must": [{ "key": "corpus_version", "match": { "value": self.corpus_version } }]
+        });
+        let body = json!({
+            "prefetch": [
+                {
+                    "query": query.dense,
+                    "using": "dense",
+                    "filter": filter,
+                    "limit": 24
+                },
+                {
+                    "query": {
+                        "indices": query.sparse.indices,
+                        "values": query.sparse.values
+                    },
+                    "using": "sparse",
+                    "filter": filter,
+                    "limit": 24
+                }
+            ],
+            "query": { "fusion": "rrf" },
+            "limit": limit,
+            "with_payload": true,
+            "with_vectors": false
+        });
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .json(&body)
+            .send()
+            .await
+            .context("querying Qdrant")?;
+        if !response.status().is_success() {
+            bail!(
+                "Qdrant search failed: {}",
+                response.text().await.unwrap_or_default()
+            );
+        }
+        let value: Value = response.json().await.context("decoding Qdrant response")?;
+        let points = value
+            .pointer("/result/points")
+            .and_then(Value::as_array)
+            .or_else(|| value.pointer("/result").and_then(Value::as_array))
+            .cloned()
+            .unwrap_or_default();
+
+        Ok(points
+            .into_iter()
+            .filter_map(|point| {
+                let payload = point.get("payload")?;
+                let text = payload.get("text")?.as_str()?.to_string();
+                let score = point.get("score").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                Some(RetrievedChunk {
+                    id: payload
+                        .get("chunk_id")
+                        .and_then(Value::as_str)
+                        .or_else(|| point.get("id").and_then(Value::as_str))
+                        .unwrap_or_default()
+                        .to_string(),
+                    source: payload
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Unknown source")
+                        .to_string(),
+                    title: payload
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    location: payload
+                        .get("location")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Location unavailable")
+                        .to_string(),
+                    language: payload
+                        .get("language")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    text,
+                    score,
+                })
+            })
+            .collect())
+    }
+}

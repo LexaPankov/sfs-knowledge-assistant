@@ -3,6 +3,12 @@
 .env.*
 !.env.example
 
+# Rust build output and local model/index storage
+/target/
+/storage/
+/data/
+/*.log
+
 # Model weights and checkpoints — do not commit these
 *.bin
 *.safetensors

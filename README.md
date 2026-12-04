@@ -109,3 +109,19 @@ All Hack Apertus projects are open-sourced. Please check our Terms & Conditions 
 ### Contact
 
 💬 In case you have questions, join the conversation on Discord. Alternatively, send an email to “hello@hackapertus.ch”.
+
+## Prototype run guide
+
+The current Rust prototype serves a web UI and API from Axum. It uses local BGE-M3 embeddings through FastEmbed, hybrid dense+sparse retrieval in Qdrant, and an Apertus-compatible chat API for grounded answers. The verifier can make a second API call for comparisons, safety-related questions, or broad retrieval results. Answers without valid source citations are withheld.
+
+Requirements: Rust, Docker Compose, and credentials for the Apertus-compatible API. The first app/indexer run downloads BGE-M3 weights to the configured model cache. The app warms the embedding model before it starts accepting requests so initialization does not slow the first question.
+
+1. Start Qdrant: `docker compose up -d qdrant`.
+2. Copy `.env.example` to `.env`. The Keera gateway and `apertus-v1-5-70b` model are preconfigured; set your `LLM_API_KEY` in `.env`.
+3. Prepare normalized text chunks as JSON Lines; see `docs/CHUNK_FORMAT.md`. Raw PDF/Office extraction is not implemented yet.
+4. Index chunks: `cargo run --release --bin indexer -- path/to/chunks.jsonl`.
+5. Start the app: `cargo run --release`, then open `http://localhost:8080`.
+
+Set `SFS_CORPUS_VERSION` before indexing and keep it unchanged while serving that corpus. The indexer and API share the same Qdrant collection and environment. The exact-match answer cache is process-local and clears on restart. Retrieval thresholds and verifier behavior still need calibration against an authorized corpus and reviewed evaluation set.
+
+API: `GET /health`, `POST /api/v1/ask`, and `POST /api/v1/compare`. Ask/compare JSON body: `{"question":"...","language":"en"}`. Responses include citations, excerpts, locations, latency, cache/verifier flags, corpus version, and request ID.

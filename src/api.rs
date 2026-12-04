@@ -1,0 +1,234 @@
+use std::{sync::Arc, time::Instant};
+
+use axum::{Json, extract::State, http::StatusCode};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    apertus::ApertusClient,
+    cache::AnswerCache,
+    config::Config,
+    embedding::EmbeddingEngine,
+    models::{AnswerStatus, AskRequest, AskResponse, Citation, RetrievedChunk},
+    qdrant::QdrantStore,
+};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub embeddings: EmbeddingEngine,
+    pub qdrant: QdrantStore,
+    pub apertus: ApertusClient,
+    pub cache: AnswerCache,
+}
+
+#[derive(Debug)]
+pub struct ApiError(pub StatusCode, pub String);
+
+impl axum::response::IntoResponse for ApiError {
+    fn into_response(self) -> axum::response::Response {
+        let body = Json(json!({ "error": self.1 }));
+        (self.0, body).into_response()
+    }
+}
+
+pub async fn health() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok", "service": "sfs-product-assistant" }))
+}
+
+pub async fn ask(
+    State(state): State<AppState>,
+    Json(request): Json<AskRequest>,
+) -> Result<Json<AskResponse>, ApiError> {
+    run_query(state, request, false).await.map(Json)
+}
+
+pub async fn compare(
+    State(state): State<AppState>,
+    Json(request): Json<AskRequest>,
+) -> Result<Json<AskResponse>, ApiError> {
+    run_query(state, request, true).await.map(Json)
+}
+
+async fn run_query(
+    state: AppState,
+    request: AskRequest,
+    compare: bool,
+) -> Result<AskResponse, ApiError> {
+    let started = Instant::now();
+    let question = request.question.trim();
+    if question.is_empty() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Введите вопрос.".to_string(),
+        ));
+    }
+    if question.chars().count() > 1200 {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Вопрос слишком длинный (максимум 1200 символов).".to_string(),
+        ));
+    }
+
+    let mode = if compare || request.mode.eq_ignore_ascii_case("compare") {
+        "compare"
+    } else {
+        "ask"
+    };
+    let cache_key = AnswerCache::make_key(
+        question,
+        &request.language,
+        mode,
+        &state.config.corpus_version,
+        &state.config.llm_name,
+    );
+    if let Some(mut cached) = state.cache.get(&cache_key) {
+        cached.cached = true;
+        cached.latency_ms = started.elapsed().as_millis();
+        cached.request_id = Uuid::new_v4().to_string();
+        return Ok(cached);
+    }
+
+    let query_embedding = state
+        .embeddings
+        .embed_one(question.to_string())
+        .await
+        .map_err(internal_error)?;
+    let sources = state
+        .qdrant
+        .search(&query_embedding, 6)
+        .await
+        .map_err(internal_error)?;
+    if sources.is_empty() {
+        return Ok(AskResponse {
+            status: AnswerStatus::NotInDocuments,
+            answer: "В индексированной документации не найдено подтверждений. Уточните название изделия, материал или условия применения.".to_string(),
+            citations: Vec::new(),
+            latency_ms: started.elapsed().as_millis(),
+            cached: false,
+            verifier_used: false,
+            corpus_version: state.config.corpus_version.clone(),
+            request_id: Uuid::new_v4().to_string(),
+        });
+    }
+
+    let draft = state
+        .apertus
+        .answer(question, &request.language, mode, &sources)
+        .await
+        .map_err(internal_error)?;
+    let mut status = map_status(&draft.status);
+    let allowed_aliases: Vec<String> = (1..=sources.len())
+        .map(|index| format!("S{index}"))
+        .collect();
+    let citations_valid = !draft.citation_ids.is_empty()
+        && draft
+            .citation_ids
+            .iter()
+            .all(|id| allowed_aliases.iter().any(|allowed| allowed == id));
+    let mut answer = draft.answer.clone();
+    if matches!(&status, AnswerStatus::Answered) && !citations_valid {
+        status = AnswerStatus::NeedsHumanReview;
+        answer = "Ответ не содержит проверяемых ссылок на найденные источники. Перед использованием проверьте документы вручную.".to_string();
+    }
+
+    let verifier_needed = state.config.verifier_enabled
+        && citations_valid
+        && (mode == "compare" || contains_safety_terms(question) || sources.len() >= 5);
+    let mut verifier_used = false;
+    if verifier_needed && matches!(&status, AnswerStatus::Answered) {
+        verifier_used = true;
+        match state.apertus.verify(question, &draft, &sources).await {
+            Ok(result) if result.passed => {}
+            Ok(_) | Err(_) => {
+                status = AnswerStatus::NeedsHumanReview;
+                answer = "Ответ требует проверки специалистом: автоматическая перепроверка не подтвердила все утверждения по источникам.".to_string();
+            }
+        }
+    }
+
+    let citations = citations_for(&sources, &draft.citation_ids);
+    let response = AskResponse {
+        status,
+        answer,
+        citations,
+        latency_ms: started.elapsed().as_millis(),
+        cached: false,
+        verifier_used,
+        corpus_version: state.config.corpus_version.clone(),
+        request_id: Uuid::new_v4().to_string(),
+    };
+
+    if matches!(&response.status, AnswerStatus::Answered) && !response.citations.is_empty() {
+        state.cache.put(cache_key, response.clone());
+    }
+    Ok(response)
+}
+
+fn map_status(value: &str) -> AnswerStatus {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "answered" => AnswerStatus::Answered,
+        "needs_clarification" => AnswerStatus::NeedsClarification,
+        "out_of_scope" => AnswerStatus::OutOfScope,
+        _ => AnswerStatus::NotInDocuments,
+    }
+}
+
+fn citations_for(sources: &[RetrievedChunk], ids: &[String]) -> Vec<Citation> {
+    ids.iter()
+        .filter_map(|id| {
+            let index = id
+                .strip_prefix('S')?
+                .parse::<usize>()
+                .ok()?
+                .checked_sub(1)?;
+            let source = sources.get(index)?;
+            Some(Citation {
+                id: id.clone(),
+                source: source.source.clone(),
+                title: if source.title.is_empty() {
+                    source.source.clone()
+                } else {
+                    source.title.clone()
+                },
+                location: source.location.clone(),
+                excerpt: source.text.chars().take(420).collect(),
+            })
+        })
+        .collect()
+}
+
+fn contains_safety_terms(question: &str) -> bool {
+    let q = question.to_lowercase();
+    [
+        "wind",
+        "windsog",
+        "last",
+        "load",
+        "pull-out",
+        "extraction",
+        "torque",
+        "rpm",
+        "safety",
+        "sicher",
+        "sicherheit",
+        "montage",
+        "installation",
+        "vorbohren",
+        "arrachement",
+        "carico",
+        "calcolo",
+        "beton",
+        "concrete",
+    ]
+    .iter()
+    .any(|term| q.contains(term))
+}
+
+fn internal_error(error: anyhow::Error) -> ApiError {
+    tracing::error!(error = %error, "request failed");
+    ApiError(
+        StatusCode::BAD_GATEWAY,
+        "Не удалось обработать запрос. Проверьте настройки API и индекс.".to_string(),
+    )
+}

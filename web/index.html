@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f3">
+  <title>SFS Product Assistant</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="SFS Product Assistant home"><span class="brand-mark">S</span><span>SFS <b>Product Assistant</b></span></a>
+    <div class="header-right"><span class="status-dot"></span><span>Product documentation</span><span class="badge">Prototype</span></div>
+  </header>
+  <main class="layout">
+    <section class="intro">
+      <p class="eyebrow">PRODUCT KNOWLEDGE</p>
+      <h1>Find the right answer<br><em>in SFS documentation.</em></h1>
+      <p class="subhead">Ask about products, installation, or specifications. Answers are grounded in indexed documents and include source references.</p>
+      <div class="trust"><span>⌕</span> Every answer comes with citations <span class="trust-sep">·</span> Unsupported answers are flagged</div>
+    </section>
+
+    <section class="workspace" aria-label="Ask about SFS products">
+      <div class="mode-switch" role="tablist" aria-label="Question mode">
+        <button class="mode active" id="ask-mode" role="tab" aria-selected="true" data-mode="ask">Ask a question</button>
+        <button class="mode" id="compare-mode" role="tab" aria-selected="false" data-mode="compare">Compare products</button>
+      </div>
+      <form id="question-form">
+        <label for="question" id="question-label">What would you like to know?</label>
+        <textarea id="question" maxlength="1200" placeholder="For example: Which fastener is suitable for this application?" required></textarea>
+        <div class="form-bottom">
+          <label class="language-label" for="language">Answer language
+            <select id="language"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="it">Italiano</option><option value="ru">Русский</option></select>
+          </label>
+          <button class="submit" id="submit" type="submit"><span>Get answer</span><span aria-hidden="true">↗</span></button>
+        </div>
+      </form>
+      <div class="suggestions"><span>Try:</span><button type="button">What installation details should I know?</button><button type="button">Compare two products</button></div>
+    </section>
+
+    <section class="result" id="result" aria-live="polite" hidden>
+      <div class="result-heading"><div><p class="eyebrow">RESPONSE</p><h2 id="result-title">Answer</h2></div><span id="result-meta" class="result-meta"></span></div>
+      <div class="answer-card"><div id="status-pill" class="status-pill"></div><div id="answer" class="answer"></div></div>
+      <div id="sources-wrap" class="sources-wrap" hidden><div class="sources-heading"><h3>Sources</h3><span id="source-count"></span></div><div id="sources" class="sources"></div></div>
+    </section>
+    <footer><span>Answers are generated from indexed SFS materials.</span><span>Always follow the current product documentation.</span></footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
