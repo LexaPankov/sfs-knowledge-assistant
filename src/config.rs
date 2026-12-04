@@ -53,9 +53,11 @@ impl Config {
                 .unwrap_or_else(|_| "true".to_string())
                 .parse()
                 .unwrap_or(true),
+            // Off by default: in evaluation it fixed list questions but
+            // dropped evidence elsewhere, for an extra model call.
             rerank_enabled: env::var("RERANK")
-                .map(|value| value != "false" && value != "0")
-                .unwrap_or(true),
+                .map(|value| value == "true" || value == "1")
+                .unwrap_or(false),
             product_code_boost: env::var("PRODUCT_CODE_BOOST")
                 .map(|value| value != "false" && value != "0")
                 .unwrap_or(true),
