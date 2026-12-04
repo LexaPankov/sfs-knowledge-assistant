@@ -17,9 +17,8 @@ document.querySelectorAll('.mode').forEach(button => button.addEventListener('cl
 }));
 
 document.querySelectorAll('.suggestions button').forEach(button => button.addEventListener('click', () => {
-  const isCompare = button.textContent.toLowerCase().includes('compare');
-  if (isCompare) document.querySelector('#compare-mode').click();
-  question.value = isCompare ? 'Compare two products for my application.' : 'What installation details should I know?';
+  document.querySelector(button.dataset.mode === 'compare' ? '#compare-mode' : '#ask-mode').click();
+  question.value = button.dataset.q || button.textContent;
   question.focus();
 }));
 

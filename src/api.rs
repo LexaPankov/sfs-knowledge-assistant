@@ -9,6 +9,7 @@ use crate::{
     cache::AnswerCache,
     config::Config,
     embedding::EmbeddingEngine,
+    messages::{Lang, Message, reply_language, text},
     models::{AnswerStatus, AskRequest, AskResponse, Citation, RetrievedChunk},
     qdrant::QdrantStore,
 };
@@ -57,16 +58,17 @@ async fn run_query(
 ) -> Result<AskResponse, ApiError> {
     let started = Instant::now();
     let question = request.question.trim();
+    let lang = reply_language(&request.language, question);
     if question.is_empty() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Введите вопрос.".to_string(),
+            text(lang, Message::EmptyQuestion).to_string(),
         ));
     }
     if question.chars().count() > 1200 {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "Вопрос слишком длинный (максимум 1200 символов).".to_string(),
+            text(lang, Message::QuestionTooLong).to_string(),
         ));
     }
 
@@ -91,18 +93,18 @@ async fn run_query(
 
     let query_embedding = state
         .embeddings
-        .embed_one(question.to_string())
+        .embed_query(question)
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| internal_error(error, lang))?;
     let sources = state
         .qdrant
         .search(&query_embedding, 8)
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| internal_error(error, lang))?;
     if sources.is_empty() {
         return Ok(AskResponse {
             status: AnswerStatus::NotInDocuments,
-            answer: "В индексированной документации не найдено подтверждений. Уточните название изделия, материал или условия применения.".to_string(),
+            answer: text(lang, Message::NoSources).to_string(),
             citations: Vec::new(),
             latency_ms: started.elapsed().as_millis(),
             cached: false,
@@ -116,7 +118,7 @@ async fn run_query(
         .apertus
         .answer(question, &request.language, mode, &sources)
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| internal_error(error, lang))?;
     let mut status = map_status(&draft.status);
     let allowed_aliases: Vec<String> = (1..=sources.len())
         .map(|index| format!("S{index}"))
@@ -137,7 +139,7 @@ async fn run_query(
     let mut answer = draft.answer.clone();
     if matches!(&status, AnswerStatus::Answered) && !citations_valid {
         status = AnswerStatus::NeedsHumanReview;
-        answer = "Ответ не содержит проверяемых ссылок на найденные источники. Перед использованием проверьте документы вручную.".to_string();
+        answer = text(lang, Message::MissingCitations).to_string();
     }
     if !answer_markers.is_empty()
         && !answer_markers
@@ -145,7 +147,7 @@ async fn run_query(
             .all(|id| allowed_aliases.iter().any(|allowed| allowed == id))
     {
         status = AnswerStatus::NeedsHumanReview;
-        answer = "Ответ ссылается на источник, которого нет в результатах поиска. Проверьте документы вручную.".to_string();
+        answer = text(lang, Message::UnknownSource).to_string();
     }
 
     let verifier_needed = state.config.verifier_enabled
@@ -165,7 +167,9 @@ async fn run_query(
             Ok(result) if result.passed => {}
             Ok(_) | Err(_) => {
                 status = AnswerStatus::NeedsHumanReview;
-                answer = "Ответ требует проверки специалистом: автоматическая перепроверка не подтвердила все утверждения по источникам.".to_string();
+                // Citations are valid here, so keep the cited draft visible
+                // behind an explicit warning instead of hiding it.
+                answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
             }
         }
     }
@@ -274,11 +278,11 @@ fn contains_safety_terms(question: &str) -> bool {
     .any(|term| q.contains(term))
 }
 
-fn internal_error(error: anyhow::Error) -> ApiError {
+fn internal_error(error: anyhow::Error, lang: Lang) -> ApiError {
     tracing::error!(error = %error, "request failed");
     ApiError(
         StatusCode::BAD_GATEWAY,
-        "Не удалось обработать запрос. Проверьте настройки API и индекс.".to_string(),
+        text(lang, Message::InternalError).to_string(),
     )
 }
 
