@@ -148,7 +148,7 @@ async fn run_query(
         .map_err(|error| internal_error(error, lang))?;
     let sources = state
         .qdrant
-        .search(&query_embedding, 8)
+        .search(&query_embedding, question, 8)
         .await
         .map_err(|error| internal_error(error, lang))?;
     if sources.is_empty() {

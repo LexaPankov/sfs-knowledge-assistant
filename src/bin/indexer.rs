@@ -8,7 +8,10 @@ use std::{
 use anyhow::{Context, Result, bail};
 use dotenvy::dotenv;
 use sfs_product_assistant::{
-    config::Config, embedding::EmbeddingEngine, models::DocumentChunk, qdrant::QdrantStore,
+    config::Config,
+    embedding::{EmbeddingEngine, lexical_vector},
+    models::DocumentChunk,
+    qdrant::QdrantStore,
 };
 
 const MAX_IDENTICAL_COPIES: usize = 2;
@@ -16,9 +19,17 @@ const MAX_IDENTICAL_COPIES: usize = 2;
 #[tokio::main]
 async fn main() -> Result<()> {
     dotenv().ok();
-    let input = env::args().nth(1).ok_or_else(|| {
-        anyhow::anyhow!("usage: cargo run --bin indexer -- <normalized-chunks.jsonl>")
-    })?;
+    let args: Vec<String> = env::args().skip(1).collect();
+    let sparse_only = args.iter().any(|arg| arg == "--sparse-only");
+    let input = args
+        .iter()
+        .find(|arg| !arg.starts_with("--"))
+        .cloned()
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "usage: cargo run --bin indexer -- <normalized-chunks.jsonl> [--sparse-only]"
+            )
+        })?;
     let config = Config::from_env()?;
     let file = File::open(&input).with_context(|| format!("opening {input}"))?;
     let reader = BufReader::new(file);
@@ -62,6 +73,22 @@ async fn main() -> Result<()> {
     chunks.sort_by_cached_key(|chunk| chunk.embedding_text().len());
 
     let store = QdrantStore::new(&config)?;
+    if sparse_only {
+        // Same chunk selection as a full run, so every point already exists.
+        for (index, batch) in chunks.chunks(512).enumerate() {
+            let sparse: Vec<_> = batch
+                .iter()
+                .map(|chunk| lexical_vector(&chunk.embedding_text()))
+                .collect();
+            store.update_sparse(batch, &sparse).await?;
+            println!("Updated sparse vectors for batch {}", index + 1);
+        }
+        println!(
+            "Sparse update complete. Corpus version: {}",
+            config.corpus_version
+        );
+        return Ok(());
+    }
     store.ensure_collection().await?;
     let embedder = EmbeddingEngine::new(&config.embedding_url)?;
     let total = chunks.len();

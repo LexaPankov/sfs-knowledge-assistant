@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, bail};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
+use tokio::sync::OnceCell;
 
 use crate::{
     config::Config,
-    embedding::EmbeddingPair,
+    embedding::{EmbeddingPair, SparseVector},
     models::{DocumentChunk, RetrievedChunk},
 };
 
@@ -16,6 +17,8 @@ pub struct QdrantStore {
     api_key: Option<String>,
     collection: String,
     corpus_version: String,
+    product_code_boost: bool,
+    titles: Arc<OnceCell<Vec<String>>>,
 }
 
 impl QdrantStore {
@@ -29,6 +32,8 @@ impl QdrantStore {
             api_key: config.qdrant_api_key.clone(),
             collection: config.qdrant_collection.clone(),
             corpus_version: config.corpus_version.clone(),
+            product_code_boost: config.product_code_boost,
+            titles: Arc::new(OnceCell::new()),
         })
     }
 
@@ -97,10 +102,7 @@ impl QdrantStore {
             .iter()
             .zip(embeddings)
             .map(|(chunk, embedding)| {
-                let point_id = uuid::Uuid::new_v5(
-                    &uuid::Uuid::NAMESPACE_URL,
-                    format!("{}:{}:{}", self.corpus_version, chunk.source, chunk.id).as_bytes(),
-                );
+                let point_id = self.point_id(chunk);
                 json!({
                     "id": point_id,
                     "vector": {
@@ -141,7 +143,52 @@ impl QdrantStore {
         Ok(())
     }
 
-    pub async fn search(&self, query: &EmbeddingPair, limit: usize) -> Result<Vec<RetrievedChunk>> {
+    fn point_id(&self, chunk: &DocumentChunk) -> uuid::Uuid {
+        uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            format!("{}:{}:{}", self.corpus_version, chunk.source, chunk.id).as_bytes(),
+        )
+    }
+
+    /// Replaces only the sparse vectors of already indexed chunks, e.g. after a
+    /// tokenizer change, without recomputing dense embeddings.
+    pub async fn update_sparse(
+        &self,
+        chunks: &[DocumentChunk],
+        sparse: &[SparseVector],
+    ) -> Result<()> {
+        let points: Vec<Value> = chunks
+            .iter()
+            .zip(sparse)
+            .map(|(chunk, vector)| {
+                json!({
+                    "id": self.point_id(chunk),
+                    "vector": { "sparse": { "indices": vector.indices, "values": vector.values } }
+                })
+            })
+            .collect();
+        let path = format!("/collections/{}/points/vectors?wait=true", self.collection);
+        let response = self
+            .request(reqwest::Method::PUT, &path)
+            .json(&json!({ "points": points }))
+            .send()
+            .await
+            .context("updating sparse vectors in Qdrant")?;
+        if !response.status().is_success() {
+            bail!(
+                "Qdrant sparse update failed: {}",
+                response.text().await.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn search(
+        &self,
+        query: &EmbeddingPair,
+        question: &str,
+        limit: usize,
+    ) -> Result<Vec<RetrievedChunk>> {
         let path = format!("/collections/{}/points/query", self.collection);
         let filter = json!({
             "must": [{ "key": "corpus_version", "match": { "value": self.corpus_version } }]
@@ -180,8 +227,15 @@ impl QdrantStore {
         } else {
             limit.saturating_sub(dense_slots)
         };
+        let code_points = if self.product_code_boost && !dense_points.is_empty() {
+            self.code_scoped_points(&path, query, question).await?
+        } else {
+            Vec::new()
+        };
+
         let mut seen = HashSet::new();
         let mut results = Vec::with_capacity(limit);
+        append_unique(&mut results, &mut seen, &code_points, CODE_SLOTS.min(limit));
         if dense_slots > 0 {
             append_unique(&mut results, &mut seen, &dense_points, dense_slots);
         }
@@ -195,6 +249,85 @@ impl QdrantStore {
             chunk.score = 1.0 / (rank as f32 + 1.0);
         }
         Ok(results)
+    }
+
+    /// Dense search restricted to documents whose title names a product code
+    /// from the question, so a product's own sheet is not crowded out by
+    /// catalogue pages about similar products (BS-6,1 vs BS-S-6,1).
+    async fn code_scoped_points(
+        &self,
+        path: &str,
+        query: &EmbeddingPair,
+        question: &str,
+    ) -> Result<Vec<Value>> {
+        let codes = product_codes(question);
+        if codes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let titles = self.titles.get_or_try_init(|| self.load_titles()).await?;
+        let matched: Vec<&String> = titles
+            .iter()
+            .filter(|title| title_names_code(title, &codes))
+            .take(64)
+            .collect();
+        if matched.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filter = json!({
+            "must": [
+                { "key": "corpus_version", "match": { "value": self.corpus_version } },
+                { "key": "title", "match": { "any": matched } }
+            ]
+        });
+        self.query_points(path, json!(query.dense), "dense", &filter, CODE_SLOTS)
+            .await
+    }
+
+    async fn load_titles(&self) -> Result<Vec<String>> {
+        let path = format!("/collections/{}/points/scroll", self.collection);
+        let mut titles = HashSet::new();
+        let mut offset = Value::Null;
+        loop {
+            let body = json!({
+                "limit": 2000,
+                "offset": offset,
+                "with_payload": ["title"],
+                "with_vector": false,
+                "filter": { "must": [{ "key": "corpus_version", "match": { "value": self.corpus_version } }] }
+            });
+            let response = self
+                .request(reqwest::Method::POST, &path)
+                .json(&body)
+                .send()
+                .await
+                .context("listing document titles in Qdrant")?;
+            if !response.status().is_success() {
+                bail!(
+                    "Qdrant scroll failed: {}",
+                    response.text().await.unwrap_or_default()
+                );
+            }
+            let value: Value = response.json().await?;
+            for point in value
+                .pointer("/result/points")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(title) = point.pointer("/payload/title").and_then(Value::as_str) {
+                    titles.insert(title.to_string());
+                }
+            }
+            offset = value
+                .pointer("/result/next_page_offset")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if offset.is_null() {
+                break;
+            }
+        }
+        tracing::info!(documents = titles.len(), "loaded document titles");
+        Ok(titles.into_iter().collect())
     }
 
     async fn query_points(
@@ -233,6 +366,49 @@ impl QdrantStore {
             .cloned()
             .unwrap_or_default())
     }
+}
+
+const CODE_SLOTS: usize = 3;
+
+/// Product codes in a question: hyphenated tokens with letters and digits,
+/// such as "BS-6,1", "FI-R-20n" or "TIA-T25-6,3". Lengths after "×"/"x" are
+/// dropped ("BS-6,1×320" → "bs-6.1") and decimal commas become points.
+pub fn product_codes(question: &str) -> Vec<String> {
+    let mut codes = Vec::new();
+    for word in question.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let mut code = normalize_code(word);
+        if let Some(position) = code.find('×') {
+            code.truncate(position);
+        } else if let Some(position) = code.char_indices().skip(1).find_map(|(i, c)| {
+            (c == 'x'
+                && code[..i].ends_with(|p: char| p.is_ascii_digit())
+                && code[i + 1..].starts_with(|n: char| n.is_ascii_digit()))
+            .then_some(i)
+        }) {
+            code.truncate(position);
+        }
+        if code.contains('-')
+            && code.chars().any(|c| c.is_ascii_alphabetic())
+            && code.chars().any(|c| c.is_ascii_digit())
+            && !codes.contains(&code)
+        {
+            codes.push(code);
+        }
+    }
+    codes
+}
+
+fn normalize_code(text: &str) -> String {
+    text.to_lowercase().replace(',', ".")
+}
+
+/// True when one of the title's "_"- or space-separated parts is exactly a
+/// code, so "BS-6.1_Product Sheet_EN" names "bs-6.1" but not "bs-s-6.1".
+fn title_names_code(title: &str, codes: &[String]) -> bool {
+    normalize_code(title)
+        .split(|c: char| c == '_' || c.is_whitespace())
+        .any(|part| codes.iter().any(|code| code == part))
 }
 
 fn is_missing_dense_vector(error: &anyhow::Error) -> bool {
@@ -305,7 +481,40 @@ fn parse_point(point: &Value) -> Option<RetrievedChunk> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_missing_dense_vector;
+    use super::{is_missing_dense_vector, product_codes, title_names_code};
+
+    #[test]
+    fn extracts_product_codes_from_questions() {
+        assert_eq!(
+            product_codes("Bis zu welcher Länge gibt es die BS-6,1 und welche Materialnummer?"),
+            vec!["bs-6.1"]
+        );
+        assert_eq!(
+            product_codes("Bitte die Materialnummer für die BS-6,1×320."),
+            vec!["bs-6.1"]
+        );
+        assert_eq!(
+            product_codes("Is FI-R-20n ok with TIA-T25-6,3?"),
+            vec!["fi-r-20n", "tia-t25-6.3"]
+        );
+        assert!(product_codes("What is the difference between isofast and isotak?").is_empty());
+        assert!(product_codes("Artikelnummer 1814780").is_empty());
+    }
+
+    #[test]
+    fn matches_titles_by_whole_code() {
+        let codes = vec!["bs-6.1".to_string()];
+        assert!(title_names_code("BS-6.1_Product Sheet_EN_V3.01", &codes));
+        assert!(title_names_code(
+            "BS-6,1_Declaration of Performance",
+            &codes
+        ));
+        assert!(!title_names_code("BS-S-6.1_Product Sheet_EN_V3.01", &codes));
+        assert!(!title_names_code(
+            "SFS_Flachdach_Katalog_2025_DE_WEB",
+            &codes
+        ));
+    }
 
     #[test]
     fn detects_only_qdrant_missing_dense_vector_error() {
