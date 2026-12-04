@@ -37,6 +37,11 @@ async fn main() -> Result<()> {
         bail!("no non-empty chunks in input");
     }
 
+    // The embedder pads each batch to its longest text, so batching chunks of
+    // similar length avoids wasted work. Point IDs are deterministic, so the
+    // order of upserts does not matter.
+    chunks.sort_by_cached_key(|chunk| chunk.embedding_text().len());
+
     let store = QdrantStore::new(&config)?;
     store.ensure_collection().await?;
     let embedder = EmbeddingEngine::new(&config.embedding_url)?;
