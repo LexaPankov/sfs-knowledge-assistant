@@ -57,9 +57,8 @@ pub struct ResearchState {
 }
 
 pub fn router(config: Arc<Config>) -> Result<Router> {
-    let store = PathBuf::from(
-        std::env::var("AUDIT_STORE").unwrap_or_else(|_| "storage/audit".to_string()),
-    );
+    let store =
+        PathBuf::from(std::env::var("AUDIT_STORE").unwrap_or_else(|_| "storage/audit".to_string()));
     std::fs::create_dir_all(&store).context("creating audit store")?;
     let anchoring = std::env::var("ANCHORING_ENABLED")
         .map(|v| v != "false" && v != "0")
@@ -203,7 +202,10 @@ fn hex(bytes: &[u8]) -> String {
 
 fn now_iso() -> String {
     // RFC 3339 in UTC without an extra dependency
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     // civil-from-days (Howard Hinnant)
@@ -250,7 +252,11 @@ fn quote_in_document(quote: &str, normalized_doc: &str) -> bool {
 }
 
 fn safe_id(id: &str) -> Result<&str, ApiError> {
-    if Uuid::parse_str(id).is_ok() { Ok(id) } else { Err(bad("unknown project id")) }
+    if Uuid::parse_str(id).is_ok() {
+        Ok(id)
+    } else {
+        Err(bad("unknown project id"))
+    }
 }
 
 impl ResearchState {
@@ -263,13 +269,18 @@ impl ResearchState {
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|_| ApiError(StatusCode::NOT_FOUND, "project not found".into()))?;
-        serde_json::from_slice(&bytes).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        serde_json::from_slice(&bytes)
+            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
     }
 
     async fn save(&self, project: &Project) -> Result<()> {
         let dir = self.dir(&project.id);
         tokio::fs::create_dir_all(&dir).await?;
-        tokio::fs::write(dir.join("project.json"), serde_json::to_vec_pretty(project)?).await?;
+        tokio::fs::write(
+            dir.join("project.json"),
+            serde_json::to_vec_pretty(project)?,
+        )
+        .await?;
         Ok(())
     }
 
@@ -290,7 +301,11 @@ impl ResearchState {
 }
 
 async fn read_upload(mut multipart: Multipart) -> Result<(String, Vec<u8>), ApiError> {
-    while let Some(field) = multipart.next_field().await.map_err(|e| bad(&e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad(&e.to_string()))?
+    {
         if field.name() == Some("file") {
             let name = field.file_name().unwrap_or("document").to_string();
             let data = field.bytes().await.map_err(|e| bad(&e.to_string()))?;
@@ -315,7 +330,9 @@ async fn extract_text(filename: &str, bytes: Vec<u8>) -> Result<String> {
         .map_err(|_| anyhow!("the PDF parser crashed on this file"))?
         .map_err(|e| anyhow!("could not read the PDF: {e}"))?;
         if text.trim().chars().count() < 200 {
-            bail!("this PDF has almost no text layer (scanned?). OCR is not supported in the prototype");
+            bail!(
+                "this PDF has almost no text layer (scanned?). OCR is not supported in the prototype"
+            );
         }
         Ok(text)
     } else if lower.ends_with(".txt") || lower.ends_with(".md") {
@@ -336,8 +353,14 @@ fn model_view(text: &str) -> (String, bool) {
     let lower = clean.to_lowercase();
     let mut extras = String::new();
     for key in [
-        "funding", "acknowledg", "conflict of interest", "conflicts of interest",
-        "competing interest", "disclosure", "data availability", "author contributions",
+        "funding",
+        "acknowledg",
+        "conflict of interest",
+        "conflicts of interest",
+        "competing interest",
+        "disclosure",
+        "data availability",
+        "author contributions",
     ] {
         if let Some(pos) = lower.rfind(key) {
             // byte index from lowercase may not align for non-ASCII; walk to a char boundary
@@ -355,7 +378,10 @@ fn model_view(text: &str) -> (String, bool) {
             break;
         }
     }
-    (format!("{head}\n\n[... middle of document omitted ...]\n{extras}"), true)
+    (
+        format!("{head}\n\n[... middle of document omitted ...]\n{extras}"),
+        true,
+    )
 }
 
 /// Facts computed by code, independent of the model.
@@ -415,8 +441,12 @@ fn parse_model_json(raw: &str) -> Result<Value> {
         Some(pos) => &trimmed[pos + 8..],
         None => trimmed,
     };
-    let start = without_think.find('{').ok_or_else(|| anyhow!("Apertus returned no JSON"))?;
-    let end = without_think.rfind('}').ok_or_else(|| anyhow!("Apertus returned no JSON"))?;
+    let start = without_think
+        .find('{')
+        .ok_or_else(|| anyhow!("Apertus returned no JSON"))?;
+    let end = without_think
+        .rfind('}')
+        .ok_or_else(|| anyhow!("Apertus returned no JSON"))?;
     serde_json::from_str(&without_think[start..=end]).context("Apertus returned invalid JSON")
 }
 
@@ -425,7 +455,10 @@ async fn call_apertus(state: &ResearchState, document: &str) -> Result<Value> {
     if config.llm_api_key.trim().is_empty() {
         bail!("LLM_API_KEY is not configured");
     }
-    let endpoint = format!("{}/chat/completions", config.llm_base_url.trim_end_matches('/'));
+    let endpoint = format!(
+        "{}/chat/completions",
+        config.llm_base_url.trim_end_matches('/')
+    );
     let response = state
         .http
         .post(endpoint)
@@ -451,7 +484,10 @@ async fn call_apertus(state: &ResearchState, document: &str) -> Result<Value> {
             response.text().await.unwrap_or_default()
         );
     }
-    let body: Value = response.json().await.context("decoding Apertus completion")?;
+    let body: Value = response
+        .json()
+        .await
+        .context("decoding Apertus completion")?;
     let content = body["choices"][0]["message"]["content"]
         .as_str()
         .ok_or_else(|| anyhow!("Apertus returned no message"))?;
@@ -462,7 +498,11 @@ async fn call_apertus(state: &ResearchState, document: &str) -> Result<Value> {
 fn verify_quotes(report: &mut Value, normalized_doc: &str) -> (usize, usize) {
     let (mut checked, mut found) = (0, 0);
     let mut check = |item: &mut Value, key: &str| {
-        let quote = item.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let quote = item
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let ok = !quote.trim().is_empty() && quote_in_document(&quote, normalized_doc);
         if !quote.trim().is_empty() {
             checked += 1;
@@ -478,8 +518,15 @@ fn verify_quotes(report: &mut Value, normalized_doc: &str) -> (usize, usize) {
         for item in items.iter_mut() {
             check(item, "evidence_quote");
             // an unverifiable quote cannot count as strong support
-            let quote_ok = item.get("quote_found").and_then(Value::as_bool).unwrap_or(false);
-            let support = item.get("support").and_then(Value::as_str).unwrap_or("").to_string();
+            let quote_ok = item
+                .get("quote_found")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let support = item
+                .get("support")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if !quote_ok && (support == "strong" || support == "moderate") {
                 if let Some(obj) = item.as_object_mut() {
                     obj.insert("support_model".into(), Value::String(support));
@@ -488,7 +535,10 @@ fn verify_quotes(report: &mut Value, normalized_doc: &str) -> (usize, usize) {
             }
         }
     }
-    if let Some(items) = report.get_mut("technical_data").and_then(Value::as_array_mut) {
+    if let Some(items) = report
+        .get_mut("technical_data")
+        .and_then(Value::as_array_mut)
+    {
         for item in items.iter_mut() {
             check(item, "quote");
         }
@@ -498,7 +548,10 @@ fn verify_quotes(report: &mut Value, normalized_doc: &str) -> (usize, usize) {
 
 // ------------------------------------------------------------------ OpenTimestamps
 
-async fn anchor_opentimestamps(state: &ResearchState, digest: &[u8; 32]) -> (Anchor, Option<Vec<u8>>) {
+async fn anchor_opentimestamps(
+    state: &ResearchState,
+    digest: &[u8; 32],
+) -> (Anchor, Option<Vec<u8>>) {
     let base = Anchor {
         status: "disabled".into(),
         chain: "Bitcoin".into(),
@@ -508,11 +561,22 @@ async fn anchor_opentimestamps(state: &ResearchState, digest: &[u8; 32]) -> (Anc
         detail: None,
     };
     if !state.anchoring {
-        return (Anchor { detail: Some("ANCHORING_ENABLED=false".into()), ..base }, None);
+        return (
+            Anchor {
+                detail: Some("ANCHORING_ENABLED=false".into()),
+                ..base
+            },
+            None,
+        );
     }
     let mut last_error = String::new();
     let calendars: Vec<String> = std::env::var("OTS_CALENDARS")
-        .map(|v| v.split(',').map(|c| c.trim().trim_end_matches('/').to_string()).filter(|c| !c.is_empty()).collect())
+        .map(|v| {
+            v.split(',')
+                .map(|c| c.trim().trim_end_matches('/').to_string())
+                .filter(|c| !c.is_empty())
+                .collect()
+        })
         .unwrap_or_else(|_| OTS_CALENDARS.iter().map(|c| c.to_string()).collect());
     for calendar in &calendars {
         let result = state
@@ -551,16 +615,28 @@ async fn anchor_opentimestamps(state: &ResearchState, digest: &[u8; 32]) -> (Anc
             Err(e) => last_error = format!("{calendar}: {e}"),
         }
     }
-    (Anchor { status: "failed".into(), detail: Some(last_error), ..base }, None)
+    (
+        Anchor {
+            status: "failed".into(),
+            detail: Some(last_error),
+            ..base
+        },
+        None,
+    )
 }
 
 // ------------------------------------------------------------------ handlers
 
-async fn audit(State(state): State<ResearchState>, multipart: Multipart) -> Result<Json<Project>, ApiError> {
+async fn audit(
+    State(state): State<ResearchState>,
+    multipart: Multipart,
+) -> Result<Json<Project>, ApiError> {
     let (filename, bytes) = read_upload(multipart).await?;
     let doc_sha = sha256_hex(&bytes);
     let size = bytes.len();
-    let text = extract_text(&filename, bytes).await.map_err(|e| bad(&format!("{e:#}")))?;
+    let text = extract_text(&filename, bytes)
+        .await
+        .map_err(|e| bad(&format!("{e:#}")))?;
     let (view, truncated) = model_view(&text);
     let normalized_doc = normalize(&text);
 
@@ -568,9 +644,15 @@ async fn audit(State(state): State<ResearchState>, multipart: Multipart) -> Resu
     let (checked, found) = verify_quotes(&mut report, &normalized_doc);
     if let Some(obj) = report.as_object_mut() {
         obj.insert("signals".into(), code_signals(&text));
-        obj.insert("quote_check".into(), json!({"checked": checked, "found_verbatim": found}));
+        obj.insert(
+            "quote_check".into(),
+            json!({"checked": checked, "found_verbatim": found}),
+        );
         obj.insert("model".into(), Value::String(state.config.llm_name.clone()));
-        obj.insert("prompt_version".into(), Value::String(PROMPT_VERSION.into()));
+        obj.insert(
+            "prompt_version".into(),
+            Value::String(PROMPT_VERSION.into()),
+        );
     }
 
     let id = Uuid::new_v4().to_string();
@@ -615,16 +697,24 @@ async fn audit(State(state): State<ResearchState>, multipart: Multipart) -> Resu
         campaign: None,
     };
     let dir = state.dir(&id);
-    tokio::fs::create_dir_all(&dir).await.map_err(anyhow::Error::from)?;
-    tokio::fs::write(dir.join("record.json"), &record_bytes).await.map_err(anyhow::Error::from)?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(anyhow::Error::from)?;
+    tokio::fs::write(dir.join("record.json"), &record_bytes)
+        .await
+        .map_err(anyhow::Error::from)?;
     if let Some(ots) = ots {
-        tokio::fs::write(dir.join("record.json.ots"), ots).await.map_err(anyhow::Error::from)?;
+        tokio::fs::write(dir.join("record.json.ots"), ots)
+            .await
+            .map_err(anyhow::Error::from)?;
     }
     state.save(&project).await?;
     Ok(Json(project))
 }
 
-async fn list_projects(State(state): State<ResearchState>) -> Result<Json<Vec<ProjectSummary>>, ApiError> {
+async fn list_projects(
+    State(state): State<ResearchState>,
+) -> Result<Json<Vec<ProjectSummary>>, ApiError> {
     let projects = state.all().await?;
     Ok(Json(
         projects
@@ -647,38 +737,69 @@ async fn list_projects(State(state): State<ResearchState>) -> Result<Json<Vec<Pr
     ))
 }
 
-async fn get_project(State(state): State<ResearchState>, Path(id): Path<String>) -> Result<Json<Project>, ApiError> {
+async fn get_project(
+    State(state): State<ResearchState>,
+    Path(id): Path<String>,
+) -> Result<Json<Project>, ApiError> {
     state.load(&id).await.map(Json)
 }
 
-async fn file_response(path: PathBuf, content_type: &'static str, download_name: &str) -> Result<Response, ApiError> {
+async fn file_response(
+    path: PathBuf,
+    content_type: &'static str,
+    download_name: &str,
+) -> Result<Response, ApiError> {
     let bytes = tokio::fs::read(&path)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "file not found".into()))?;
     Ok((
         [
             (header::CONTENT_TYPE, content_type.to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{download_name}\"")),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{download_name}\""),
+            ),
         ],
         bytes,
     )
         .into_response())
 }
 
-async fn get_record(State(state): State<ResearchState>, Path(id): Path<String>) -> Result<Response, ApiError> {
-    file_response(state.dir(safe_id(&id)?).join("record.json"), "application/json", "record.json").await
+async fn get_record(
+    State(state): State<ResearchState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    file_response(
+        state.dir(safe_id(&id)?).join("record.json"),
+        "application/json",
+        "record.json",
+    )
+    .await
 }
 
-async fn get_ots(State(state): State<ResearchState>, Path(id): Path<String>) -> Result<Response, ApiError> {
-    file_response(state.dir(safe_id(&id)?).join("record.json.ots"), "application/octet-stream", "record.json.ots").await
+async fn get_ots(
+    State(state): State<ResearchState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    file_response(
+        state.dir(safe_id(&id)?).join("record.json.ots"),
+        "application/octet-stream",
+        "record.json.ots",
+    )
+    .await
 }
 
-async fn verify(State(state): State<ResearchState>, multipart: Multipart) -> Result<Json<Value>, ApiError> {
+async fn verify(
+    State(state): State<ResearchState>,
+    multipart: Multipart,
+) -> Result<Json<Value>, ApiError> {
     let (filename, bytes) = read_upload(multipart).await?;
     let sha = sha256_hex(&bytes);
     let projects = state.all().await?;
     // A file can be the document itself or the downloaded record.json.
-    let hit = projects.iter().find(|p| p.document.sha256 == sha || p.record_sha256 == sha);
+    let hit = projects
+        .iter()
+        .find(|p| p.document.sha256 == sha || p.record_sha256 == sha);
     Ok(Json(match hit {
         Some(p) => json!({
             "match": true,
@@ -716,7 +837,12 @@ async fn open_campaign(
     project.campaign = Some(Campaign {
         goal_chf: req.goal_chf,
         raised_chf: 0.0,
-        milestones: req.milestones.into_iter().filter(|m| !m.title.trim().is_empty()).take(10).collect(),
+        milestones: req
+            .milestones
+            .into_iter()
+            .filter(|m| !m.title.trim().is_empty())
+            .take(10)
+            .collect(),
         ledger: Vec::new(),
         opened_at: now_iso(),
         demo: true,
@@ -740,17 +866,36 @@ async fn pledge(
         return Err(bad("amount_chf must be between 0 and 1,000,000"));
     }
     let backer: String = req.backer.trim().chars().take(60).collect();
-    let backer = if backer.is_empty() { "Anonymous".to_string() } else { backer };
+    let backer = if backer.is_empty() {
+        "Anonymous".to_string()
+    } else {
+        backer
+    };
     let _guard = state.lock.lock().await;
     let mut project = state.load(&id).await?;
     let record_sha = project.record_sha256.clone();
-    let campaign = project.campaign.as_mut().ok_or_else(|| bad("open a campaign first"))?;
+    let campaign = project
+        .campaign
+        .as_mut()
+        .ok_or_else(|| bad("open a campaign first"))?;
     // Hash chain: each entry commits to the previous one and to the audited record.
-    let prev_hash = campaign.ledger.last().map(|e| e.hash.clone()).unwrap_or(record_sha);
+    let prev_hash = campaign
+        .ledger
+        .last()
+        .map(|e| e.hash.clone())
+        .unwrap_or(record_sha);
     let index = campaign.ledger.len();
     let at = now_iso();
-    let hash = sha256_hex(format!("{prev_hash}|{index}|{backer}|{:.2}|{at}", req.amount_chf).as_bytes());
-    campaign.ledger.push(LedgerEntry { index, backer, amount_chf: req.amount_chf, at, prev_hash, hash });
+    let hash =
+        sha256_hex(format!("{prev_hash}|{index}|{backer}|{:.2}|{at}", req.amount_chf).as_bytes());
+    campaign.ledger.push(LedgerEntry {
+        index,
+        backer,
+        amount_chf: req.amount_chf,
+        at,
+        prev_hash,
+        hash,
+    });
     campaign.raised_chf += req.amount_chf;
     state.save(&project).await?;
     Ok(Json(project))
@@ -763,8 +908,14 @@ mod tests {
     #[test]
     fn quotes_are_matched_after_normalisation() {
         let doc = normalize("We recruited 412 participants\nfrom three hospitals – all adults.");
-        assert!(quote_in_document("we recruited 412 participants from three hospitals", &doc));
-        assert!(!quote_in_document("we recruited 512 participants from three hospitals", &doc));
+        assert!(quote_in_document(
+            "we recruited 412 participants from three hospitals",
+            &doc
+        ));
+        assert!(!quote_in_document(
+            "we recruited 512 participants from three hospitals",
+            &doc
+        ));
         assert!(!quote_in_document("short", &doc));
     }
 
@@ -797,7 +948,9 @@ mod tests {
     #[test]
     fn long_documents_keep_funding_section() {
         let body = "x ".repeat(40_000);
-        let text = format!("Title\n{body}\nFunding: This work was funded by the Example Foundation grant 42.");
+        let text = format!(
+            "Title\n{body}\nFunding: This work was funded by the Example Foundation grant 42."
+        );
         let (view, truncated) = model_view(&text);
         assert!(truncated);
         assert!(view.contains("Example Foundation"));

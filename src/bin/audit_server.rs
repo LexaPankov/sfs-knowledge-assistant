@@ -15,7 +15,10 @@ async fn main() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env()?);
     let web_dir = std::env::var("WEB_DIR").unwrap_or_else(|_| "apps/web/dist".to_string());
     let app = Router::new()
-        .route("/health", get(|| async { Json(json!({"status": "ok", "service": "document-audit"})) }))
+        .route(
+            "/health",
+            get(|| async { Json(json!({"status": "ok", "service": "document-audit"})) }),
+        )
         .nest_service("/api/v1/audit", audit::router(Arc::clone(&config))?)
         .fallback_service(ServeDir::new(&web_dir).append_index_html_on_directories(true))
         .layer(TraceLayer::new_for_http());

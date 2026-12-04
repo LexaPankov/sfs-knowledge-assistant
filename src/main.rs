@@ -6,11 +6,11 @@ use axum::{
 };
 use sfs_product_assistant::{
     apertus::ApertusClient,
-    audit,
     api::{
         AppState, ask, compare, health, research_check, research_pledge, research_pledges,
         research_proof, source_file,
     },
+    audit,
     cache::AnswerCache,
     config::Config,
     embedding::EmbeddingEngine,

@@ -112,28 +112,25 @@ impl Knowledge {
             return None;
         }
         // Families named in the question ("TIA", "ASTL50"); otherwise all.
+        // Families are named by their letter prefix in questions ("TIA").
         let families: Vec<String> = self
             .clamping
             .iter()
-            .map(|row| family(&row.fastener))
-            .filter(|fam| contains_word(lower, &fam.to_lowercase()))
+            .map(|row| family_prefix(&row.fastener))
+            .filter(|prefix| contains_word(lower, prefix))
             .collect();
         let mut fits: Vec<&ClampRow> = self
             .clamping
             .iter()
             .filter(|row| row.min_mm <= target && target <= row.max_mm)
-            .filter(|row| families.is_empty() || families.contains(&family(&row.fastener)))
+            .filter(|row| families.is_empty() || families.contains(&family_prefix(&row.fastener)))
             .collect();
         if fits.is_empty() {
             return None;
         }
-        fits.sort_by_key(|row| {
-            (
-                row.sleeve_length_mm,
-                fastener_length(&row.fastener),
-                row.max_mm,
-            )
-        });
+        // The table admits several combinations; SFS documents no rule for
+        // choosing between them, so all are listed rather than one invented.
+        fits.sort_by_key(|row| (fastener_length(&row.fastener), row.sleeve_length_mm));
         let best = fits[0];
         let describe = |row: &ClampRow| {
             let sleeves = if row.sleeves.len() == 1 && row.sleeves[0] == row.fastener {
@@ -159,20 +156,12 @@ impl Knowledge {
             )
         };
         let mut text = format!(
-            "SFS product data (computed from the clamping-length table): build-up / clamping length {target} mm.\nRecommended: {}.\nRule: shortest sleeve that covers {target} mm, then shortest fastener.",
-            describe(best)
+            "SFS product data (computed from the clamping-length table): every combination whose clamping length covers {target} mm:"
         );
-        let alternatives: Vec<String> = fits
-            .iter()
-            .skip(1)
-            .take(4)
-            .map(|row| describe(row))
-            .collect();
-        if !alternatives.is_empty() {
-            text.push_str("\nOther valid combinations: ");
-            text.push_str(&alternatives.join("; "));
-            text.push('.');
+        for row in fits.iter().take(8) {
+            text.push_str(&format!("\n- {}", describe(row)));
         }
+        text.push_str("\nThe table does not rank these; all are valid for this build-up.");
         Some(fact_chunk("clamping", text, &best.source, best.page))
     }
 
@@ -453,9 +442,12 @@ fn short_source(source: &str) -> &str {
     source.rsplit('/').next().unwrap_or(source)
 }
 
-/// "TIA-T25-6,3×90" → "TIA-T25-6,3"; "ASTL50/70-90" → "ASTL50".
-fn family(code: &str) -> String {
-    code.split(['×', '/']).next().unwrap_or(code).to_string()
+/// "TIA-T25-6,3×90" → "tia"; "ASTL50/70-90" → "astl".
+fn family_prefix(code: &str) -> String {
+    code.chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_lowercase()
 }
 
 fn fastener_length(code: &str) -> u32 {
@@ -505,7 +497,8 @@ mod tests {
                 {"fastener": "TIA-T25-6,3×70", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 210, "min_mm": 220, "max_mm": 235, "source": "PS/TIA.pdf", "page": 2},
                 {"fastener": "TIA-T25-6,3×90", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 210, "min_mm": 220, "max_mm": 255, "source": "PS/TIA.pdf", "page": 2},
                 {"fastener": "TIA-T25-6,3×120", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 210, "min_mm": 220, "max_mm": 285, "source": "PS/TIA.pdf", "page": 2},
-                {"fastener": "TIA-T25-6,3×70", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 240, "min_mm": 250, "max_mm": 265, "source": "PS/TIA.pdf", "page": 2}
+                {"fastener": "TIA-T25-6,3×70", "sleeves": ["RP50n", "RP75n"], "sleeve_length_mm": 240, "min_mm": 250, "max_mm": 265, "source": "PS/TIA.pdf", "page": 2},
+                {"fastener": "ASTL50/160-250", "sleeves": ["ASTL50/160-250"], "sleeve_length_mm": 150, "min_mm": 160, "max_mm": 250, "source": "PS/ASTL.pdf", "page": 2}
             ],
             "variants": [{"code": "TIA-T25-6,3×90", "material_no": "1748379"}],
             "products": {
@@ -520,14 +513,17 @@ mod tests {
     }
 
     #[test]
-    fn selects_shortest_sleeve_then_shortest_fastener() {
+    fn lists_every_valid_clamping_combination() {
         let facts =
             kb().facts("Welche TIA und Tüllenlänge brauche ich für 250 mm Aufbau auf Beton?");
         assert_eq!(facts.len(), 1);
         let text = &facts[0].text;
-        assert!(text.contains("Recommended: TIA-T25-6,3×90 with sleeve RP50n or RP75n length 210 mm: clamping length 220-255 mm, material no. 1748379"), "{text}");
-        assert!(text.contains("TIA-T25-6,3×120"));
-        assert!(!text.contains("TIA-T25-6,3×70 with sleeve RP50n or RP75n length 210"));
+        assert!(text.contains("TIA-T25-6,3×90 with sleeve RP50n or RP75n length 210 mm: clamping length 220-255 mm, material no. 1748379"), "{text}");
+        assert!(text.contains("TIA-T25-6,3×70 with sleeve RP50n or RP75n length 240 mm"));
+        assert!(!text.contains("clamping length 220-235"), "{text}");
+        assert!(!text.contains("ASTL"), "asked for TIA: {text}");
+        let any = kb().facts("Which sleeve for 250 mm build-up on concrete?");
+        assert!(any[0].text.contains("ASTL50/160-250"), "{}", any[0].text);
     }
 
     #[test]
