@@ -1,4 +1,4 @@
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, RotateCcw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ask, getHealth, USE_MOCK } from "./api/client";
 import type { Final, Health, Source, Stage } from "./api/types";
@@ -68,19 +68,32 @@ export default function App() {
     }
   }
 
+  function reset() {
+    abortRef.current?.abort();
+    setTurns([]);
+    setSelected(undefined);
+    setActiveSource(undefined);
+    setInput("");
+  }
+
   const current = turns.find((t) => t.id === selected);
 
   return (
     <div className="flex h-screen flex-col bg-slate-100 text-slate-900">
       <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-        <div className="flex items-center gap-3">
+        <button type="button" onClick={reset} title="Start over" className="flex items-center gap-3 text-left">
           <div className="flex h-8 w-8 items-center justify-center rounded-md bg-teal-700 text-sm font-bold text-white">PK</div>
           <div>
             <h1 className="text-[15px] leading-tight font-semibold">Product Knowledge Assistant</h1>
             <p className="text-xs text-slate-500">Answers from SFS technical documentation · DE · EN · FR · IT</p>
           </div>
-        </div>
+        </button>
         <div className="flex items-center gap-2 text-xs text-slate-500">
+          {turns.length > 0 && (
+            <button type="button" onClick={reset} className="mr-2 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+              <RotateCcw className="h-3.5 w-3.5" /> New session
+            </button>
+          )}
           {USE_MOCK && <span className="rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">MOCK DATA</span>}
           <span className={`h-2 w-2 rounded-full ${health ? "bg-emerald-500" : "bg-slate-300"}`} />
           {health ? <>Apertus · {health.model}{health.corpus_version ? ` · corpus ${health.corpus_version}` : ""}{health.documents ? ` · ${health.documents} docs` : ""}</> : "backend offline"}
@@ -122,6 +135,16 @@ export default function App() {
           </div>
 
           <form onSubmit={(e) => { e.preventDefault(); submit(input); }} className="border-t border-slate-200 bg-white px-8 py-4">
+            {turns.length > 0 && (
+              <div className="mx-auto mb-2 flex max-w-3xl gap-2 overflow-x-auto pb-1 text-xs">
+                <span className="shrink-0 py-1 text-slate-400">Try:</span>
+                {EXAMPLES.map((ex) => (
+                  <button key={ex} type="button" disabled={busy} onClick={() => submit(ex)} className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-600 hover:border-teal-300 hover:text-teal-800 disabled:opacity-40">
+                    {ex.length > 48 ? ex.slice(0, 46) + "…" : ex}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 shadow-sm focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/15">
               <textarea
                 value={input}

@@ -71,6 +71,12 @@ const SCENARIOS: Scenario[] = [
     sources: [ISOWELD_XLSX], citations: [1], route_to: "SFS application engineering",
   },
   {
+    match: /(what|which|difference).*(isofast|isotak|isoweld)/i,
+    status: "answer",
+    answer: "isofast® is a seam fastening system, full metallic (fastener + stress plate) [1]. isotak® is a seam fastening system with sleeves [1]. isoweld® is a field fastening system using induction welding, available as a full metallic or a sleeve system [1].",
+    sources: [OVERVIEW], citations: [1],
+  },
+  {
     match: /isofast|isotak|isoweld/i,
     status: "answer",
     answer: "isofast® ist ein Nahtbefestigungssystem, vollmetallisch (Befestiger + Lastverteilteller) [1]. isotak® ist ein Nahtbefestigungssystem mit Tüllen [1]. isoweld® ist ein Flächenbefestigungssystem mit Induktionsschweissen, als vollmetallisches oder als Tüllensystem [1].",
