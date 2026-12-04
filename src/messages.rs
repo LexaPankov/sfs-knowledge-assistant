@@ -36,7 +36,8 @@ pub fn detect_language(text: &str) -> Lang {
     const DE: &[&str] = &[
         "der", "die", "das", "und", "ist", "ich", "mit", "für", "welche", "welcher", "welchen",
         "was", "wie", "muss", "gibt", "bei", "auf", "sind", "ein", "eine", "auch", "nicht", "kann",
-        "zum", "den", "dem", "mir", "unsere",
+        "zum", "den", "dem", "mir", "unsere", "kostet", "wieviel", "passt", "brauche", "suche",
+        "bitte",
     ];
     const FR: &[&str] = &[
         "le", "la", "les", "des", "est", "une", "pour", "avec", "quel", "quelle", "quelles",
@@ -48,7 +49,7 @@ pub fn detect_language(text: &str) -> Lang {
     ];
     const EN: &[&str] = &[
         "the", "is", "what", "which", "how", "can", "for", "with", "does", "do", "are", "and",
-        "to", "of", "where", "i", "my", "a",
+        "to", "of", "where", "i", "my",
     ];
     let words: Vec<String> = text
         .to_lowercase()
@@ -178,5 +179,11 @@ mod tests {
     fn explicit_language_wins() {
         assert_eq!(reply_language("fr", "What is isofast?"), Lang::Fr);
         assert_eq!(reply_language("auto", "Was ist isofast?"), Lang::De);
+    }
+
+    #[test]
+    fn short_mixed_questions_keep_their_language() {
+        assert_eq!(detect_language("Was kostet Panel A?"), Lang::De);
+        assert_eq!(detect_language("Compare Board A and Board B."), Lang::En);
     }
 }

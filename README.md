@@ -132,6 +132,8 @@ in `scripts/LICENSE-MLX-EMBEDDER`).
    (`apertus-v1-5-70b`) and `LLM_BASE_URL` (Keera gateway) are preset.
    Choose `QDRANT_COLLECTION` and `SFS_CORPUS_VERSION`.
 3. Install the pinned parser and tokenizer: `./scripts/setup-local-tools.sh`.
+   It also downloads the Docling layout and TableFormer models into `.models/`;
+   without them PDF parsing fails (DOCX, PPTX and XLSX still work).
 4. Install the embedder: `./scripts/setup-mlx-embedder.sh`. Start it in a
    separate terminal with the command it prints (listens on 127.0.0.1:8081).
 5. Download the SFS dataset (link above) and ingest it locally, about 2–3 h

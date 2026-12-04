@@ -329,6 +329,20 @@ async fn run_query(
         }
     }
 
+    // A deterministic guard for what the model checks least reliably: values
+    // borrowed from a similarly named product's table row.
+    if matches!(&status, AnswerStatus::Answered) {
+        let issues = misattributed_values(&answer, &sources);
+        if !issues.is_empty() {
+            tracing::warn!(
+                ?issues,
+                "answer attributes table values to the wrong product"
+            );
+            status = AnswerStatus::NeedsHumanReview;
+            answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
+        }
+    }
+
     let citations = citations_for(&sources, &citation_ids);
     let response = AskResponse {
         status,
@@ -409,6 +423,81 @@ fn extract_source_ids(answer: &str) -> Vec<String> {
     ids
 }
 
+/// Values (cell texts with a digit) that the answer ties to a product, but
+/// which the sources' tables only show in other products' rows. A clause
+/// that names no product, or a value no table contains, is not judged.
+fn misattributed_values(answer: &str, sources: &[RetrievedChunk]) -> Vec<String> {
+    // product (lower case) → values in its row
+    let mut rows: Vec<(String, Vec<String>)> = Vec::new();
+    for table in sources.iter().flat_map(|source| &source.table_blocks) {
+        let mut by_row: std::collections::BTreeMap<usize, Vec<&crate::models::TableCell>> =
+            std::collections::BTreeMap::new();
+        for cell in table.cells.iter().filter(|cell| !cell.column_header) {
+            by_row.entry(cell.row).or_default().push(cell);
+        }
+        for cells in by_row.values() {
+            let Some(name) = cells.iter().min_by_key(|cell| cell.column) else {
+                continue;
+            };
+            let product = name.text.trim().to_lowercase();
+            if product.len() < 3 || !product.chars().any(char::is_alphabetic) {
+                continue;
+            }
+            let values = cells
+                .iter()
+                .filter(|cell| cell.column != name.column)
+                .map(|cell| cell.text.trim().to_lowercase())
+                .filter(|value| value.len() >= 2 && value.chars().any(|c| c.is_ascii_digit()))
+                .collect();
+            rows.push((product, values));
+        }
+    }
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut issues = Vec::new();
+    let lower = answer.to_lowercase();
+    for clause in lower.split(['\n', ';']).flat_map(|part| part.split(". ")) {
+        let named: Vec<&str> = rows
+            .iter()
+            .map(|(product, _)| product.as_str())
+            .filter(|product| contains_name(clause, product))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        for (product, values) in &rows {
+            for value in values {
+                if !clause.contains(value.as_str())
+                    || named.iter().any(|n| n.contains(value.as_str()))
+                {
+                    continue;
+                }
+                let held_by_named = rows
+                    .iter()
+                    .any(|(other, vals)| named.contains(&other.as_str()) && vals.contains(value));
+                if !held_by_named && !named.contains(&product.as_str()) {
+                    issues.push(format!("{value} belongs to {product}"));
+                }
+            }
+        }
+    }
+    issues.sort();
+    issues.dedup();
+    issues
+}
+
+/// `name` occurs in `text` and is not part of a longer word or code
+/// ("board a" does not match inside "board ab").
+fn contains_name(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + name.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric)
+            && !after.is_some_and(|c| c.is_alphanumeric() || c == '-')
+    })
+}
+
 const CONTEXT_SOURCES: usize = 8;
 const RERANK_CANDIDATES: usize = 20;
 
@@ -482,7 +571,65 @@ fn internal_error(error: anyhow::Error, lang: Lang) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_citations, extract_source_ids, resolve_document};
+    use super::{check_citations, extract_source_ids, misattributed_values, resolve_document};
+    use crate::models::{RetrievedChunk, TableBlock, TableCell};
+
+    fn table(rows: &[&[&str]]) -> RetrievedChunk {
+        let mut cells = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, text) in row.iter().enumerate() {
+                cells.push(TableCell {
+                    row: r,
+                    column: c,
+                    row_span: 1,
+                    column_span: 1,
+                    text: text.to_string(),
+                    row_header: false,
+                    column_header: r == 0,
+                    source_coordinate: None,
+                });
+            }
+        }
+        RetrievedChunk {
+            id: "t".into(),
+            text: String::new(),
+            source: "s".into(),
+            location: String::new(),
+            language: String::new(),
+            title: String::new(),
+            score: 0.0,
+            table_blocks: vec![TableBlock {
+                id: format!("{rows:?}"),
+                caption: String::new(),
+                location: String::new(),
+                provenance: None,
+                cells,
+            }],
+        }
+    }
+
+    #[test]
+    fn flags_values_borrowed_from_a_similarly_named_product() {
+        let sources = vec![
+            table(&[
+                &["Product", "Thickness", "Fire class"],
+                &["Panel A", "12.5", "A2-s1,d0"],
+                &["Panel B", "15", "A1"],
+            ]),
+            table(&[
+                &["Product", "Thickness", "Weight"],
+                &["Board A", "12.5", "10.2"],
+                &["Board B", "15", "12.4"],
+            ]),
+        ];
+        let wrong = "Board A is 12.5 mm and weighs 10.2 kg/m². The fire class for Board A is A2-s1,d0 and for Board B is A1.";
+        assert_eq!(
+            misattributed_values(wrong, &sources),
+            vec!["a1 belongs to panel b", "a2-s1,d0 belongs to panel a"]
+        );
+        let right = "Board A is 12.5 mm and weighs 10.2 kg/m²; Board B is 15 mm and weighs 12.4 kg/m². Panel A has fire class A2-s1,d0.";
+        assert!(misattributed_values(right, &sources).is_empty());
+    }
 
     #[test]
     fn serves_only_files_inside_the_documents_folder() {
