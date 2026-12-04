@@ -83,6 +83,20 @@ impl ApertusClient {
             .ok_or_else(|| anyhow::anyhow!("Apertus returned no choices"))
     }
 
+    pub fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    /// One JSON-mode completion parsed into `T`; used by the research checks.
+    pub async fn complete_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        system: &str,
+        user: &str,
+    ) -> Result<T> {
+        let raw = self.complete(system, user).await?;
+        parse_json::<T>(&raw)
+    }
+
     pub async fn answer(
         &self,
         question: &str,
