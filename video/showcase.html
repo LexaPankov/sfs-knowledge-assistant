@@ -165,6 +165,7 @@
 <div class="layer" id="flash"></div>
 <div class="layer" id="fade" style="background:#000;opacity:0"></div>
 
+<script src="showcase_subs.js"></script>
 <script>
 const SHOTS = window.SHOTS_DIR || "../storage/video/shots";
 const W = 1920, H = 1080;
@@ -295,14 +296,17 @@ const PSUBS = [
   [19.9, 22.3, "Evidence Hub: decentralized science, verified by algorithms."],
 ];
 function setText(t, T) {
-  const s = T < 22 ? PSUBS.find(([a, b]) => T >= a && T <= b) : SUBS.find(([a, b]) => t >= a && t <= b);
-  if (T < 22) t = T;
+  // Subtitles are the spoken words (showcase_subs.js, written by voiceover.py).
+  const s = window.FILM_SUBS ? window.FILM_SUBS.find(([a, b]) => T >= a && T <= b)
+    : T < 22 ? PSUBS.find(([a, b]) => T >= a && T <= b) : SUBS.find(([a, b]) => t >= a && t <= b);
+  const st = window.FILM_SUBS || T < 22 ? T : t;
   const el = $("sub");
   if (!s) { el.style.opacity = 0; } else {
     if ($("subT").textContent !== s[2]) $("subT").textContent = s[2];
-    el.style.opacity = win(t, s[0], s[1], .25, .25);
-    el.style.transform = `translateY(${(1 - eout(seg(t, s[0], s[0] + .35))) * 14}px)`;
+    el.style.opacity = win(st, s[0], s[1], .12, .12);
+    el.style.transform = `translateY(${(1 - eout(seg(st, s[0], s[0] + .25))) * 10}px)`;
   }
+  if (T < 22) t = T;
   const e = T < 22 ? (T > 3.8 && T < 17.4 ? [3.8, 17.4, "00", "The problem"] : null) : EYEBROWS.find(([a, b]) => t >= a && t <= b);
   const eb = $("eyebrow");
   if (!e) eb.style.opacity = 0; else { eb.innerHTML = `<b>${e[2]}</b>${e[3]}`; eb.style.opacity = win(t, e[0], e[1], .4, .3); }

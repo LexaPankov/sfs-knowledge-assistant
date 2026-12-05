@@ -108,16 +108,20 @@ ffmpeg -i ../storage/video/showcase/video_silent.mp4 -i ../storage/video/showcas
 | 1:48–1:54 | Stack | AI × Pipelines × Blockchain |
 | 1:54–2:00 | Close | Logo, “Every claim points to its source. If it can’t, we say so.”, Canton Zero, fade to black |
 
-## AI voice-over
+## AI voice-over and subtitles
 
 `showcase_vo.mp4` adds a voice made locally with Kokoro-82M (Apache 2.0) through
 mlx-audio, voice `am_michael`; nothing leaves the machine. `voiceover.py` holds
-the lines and their slots, synthesises each one, speeds it up at most ×1.15 to
-fit, never lets two lines overlap, and ducks the music under the voice.
+the spoken lines. Each line is synthesised whole, then split into subtitle
+phrases at the pauses found in the audio, so the subtitles are exactly the
+spoken words, shown while they are spoken. It writes `showcase_subs.js` (read by
+`showcase.html`) and `showcase.srt`; render the video after it.
 
 ```sh
 storage/tools/mlx-venv/bin/pip install mlx-audio "misaki[en]"   # once; the model downloads on first run
-storage/tools/mlx-venv/bin/python video/voiceover.py storage/video/showcase/video_silent.mp4 \
+storage/tools/mlx-venv/bin/python video/voiceover.py synth       # voice track + subtitles
+(cd video && COMP=showcase.html node render.mjs video ../storage/video/showcase/video_silent.mp4 30)
+storage/tools/mlx-venv/bin/python video/voiceover.py mix storage/video/showcase/video_silent.mp4 \
   storage/video/showcase_music.wav storage/video/showcase/showcase_vo.mp4
 ```
 
