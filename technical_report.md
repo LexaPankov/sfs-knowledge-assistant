@@ -240,7 +240,7 @@ clarify matching the expectation.
 | v6 | current documents ranked first | 15 | 1 | 4 | 14/20 | 4/4 | 7.0 s | 31.8 s |
 | v7 | recent bulletins kept at normal rank | 14 | 0 | 6 | 15/20 | 4/4 | 7.2 s | 20.8 s |
 | v9 + rerank | table embeddings from condensed text; Apertus reranks 20 candidates | 12 | 4 | 4 | 16/20 | 3/4 | 6.5 s | 10.7 s |
-| **v9** | **table embeddings from condensed text, no reranking (final)** | **14** | **1** | **5** | **15/20** | **4/4** | **5.7 s** | **15.4 s** |
+| v9 | table embeddings from condensed text, no reranking (best retrieval-only version) | 14 | 1 | 5 | 15/20 | 4/4 | 5.7 s | 15.4 s |
 | Test v7 | 5 held-out questions | 3 | 0 | 2 | 4/5 | 2/2 | 4.7 s | 5.3 s |
 | Test v9 | 5 held-out questions | 3 | 0 | 2 | 4/5 | 2/2 | 3.0 s | 3.9 s |
 | v10 | **hybrid**: knowledge base, deterministic selection, supply router, 2025 catalogue for systems | 19 | 0 | 1 | 17/20 | 4/4 | 6.8 s | 18.7 s |
@@ -267,8 +267,8 @@ answerable training questions with a page reference.*
   substrate the product is not documented for are declined with the right
   referral; the ambiguous "does the sleeve fit our screw?" is not guessed.
 - Run-to-run variation of ±1–2 answers exists even at temperature 0 (shared
-  gateway); v6, v7 and v9 are within that noise. v9 is kept because it is
-  as accurate and the fastest.
+  gateway); v6, v7 and v9 are within that noise. Of the retrieval-only
+  versions v9 was kept (as accurate, and the fastest); v10–v13 build on it.
 - **What did not help.** Re-embedding the 6,773 table chunks from condensed
   text moved answers around (two list questions got worse, two comparison
   questions better) without a net gain, but cut latency. Letting Apertus
