@@ -1,0 +1,383 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Evidence Hub — product demo composition</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=block">
+<style>
+  :root { --red: #E5202E; --red-soft: #ff5a64; --ink: #0A0C0E; --paper: #F4F1EC; --muted: #8C949C; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+  body { font-family: Inter, system-ui, sans-serif; color: var(--paper); -webkit-font-smoothing: antialiased; }
+  .layer { position: absolute; inset: 0; }
+  #bg { background: radial-gradient(1200px 800px at 50% 120%, #1a0d10 0%, var(--ink) 60%); }
+  .blob { position: absolute; width: 900px; height: 900px; border-radius: 50%; filter: blur(140px); opacity: .35; }
+  #blobA { background: #b3121d; } #blobB { background: #1f3b52; }
+  #grid { background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 80px 80px; mask-image: radial-gradient(900px 600px at 50% 50%, #000 30%, transparent 80%); }
+  #vignette { background: radial-gradient(1400px 900px at 50% 50%, transparent 55%, rgba(0,0,0,.65) 100%); pointer-events: none; }
+  #grain { opacity: .06; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>"); }
+
+  /* Screens: a 1600x1000 box with the captured UI; the camera transforms the box. */
+  #stage { perspective: 2400px; }
+  .shot { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; transform-origin: 0 0; border-radius: 18px; overflow: hidden;
+          box-shadow: 0 60px 160px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08); background: #fff; will-change: transform, opacity; }
+  .shot img { position: absolute; inset: 0; width: 1600px; height: 1000px; }
+  .shot .glow { position: absolute; inset: -2px; border-radius: 20px; pointer-events: none; box-shadow: 0 0 0 1px rgba(229,32,46,.0); }
+  .hl { position: absolute; border-radius: 14px; border: 3px solid var(--red); box-shadow: 0 0 0 6px rgba(229,32,46,.18), 0 0 60px rgba(229,32,46,.45); opacity: 0; }
+  .sweep { position: absolute; background: linear-gradient(90deg, transparent, rgba(229,32,46,.28), transparent); opacity: 0; mix-blend-mode: multiply; }
+
+  /* Typography */
+  .kin { position: absolute; left: 0; right: 0; text-align: center; font-weight: 800; letter-spacing: -0.035em; }
+  .line { display: block; overflow: hidden; padding: .06em 0; }
+  .line > span { display: inline-block; will-change: transform; }
+  #cap { position: absolute; left: 120px; bottom: 96px; max-width: 900px; }
+  #cap .eyebrow { font-size: 22px; font-weight: 700; letter-spacing: .22em; color: var(--red-soft); text-transform: uppercase; }
+  #cap .text { font-size: 60px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; margin-top: 14px; text-shadow: 0 6px 40px rgba(0,0,0,.6); }
+  #cap .sub { font-size: 26px; color: #c9cfd5; margin-top: 16px; font-weight: 500; }
+  .chip { position: absolute; padding: 14px 22px; border-radius: 999px; background: rgba(10,12,14,.82); border: 1px solid rgba(255,255,255,.14);
+          backdrop-filter: blur(10px); font-size: 26px; font-weight: 700; display: flex; gap: 12px; align-items: center; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #2fd27a; box-shadow: 0 0 16px #2fd27a; }
+  .dot.red { background: var(--red); box-shadow: 0 0 16px var(--red); }
+
+  .logo { display: flex; align-items: center; gap: 28px; }
+  .mark { width: 120px; height: 120px; border-radius: 20px; background: var(--red); display: grid; place-items: center; box-shadow: 0 0 80px rgba(229,32,46,.55); }
+  .mark svg { width: 78px; height: 78px; }
+  .word { font-size: 120px; font-weight: 800; letter-spacing: -0.045em; }
+
+  /* Diagram */
+  #diagram svg { position: absolute; left: 0; top: 0; }
+  .node { position: absolute; width: 270px; height: 170px; border-radius: 22px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.12);
+          padding: 26px 26px; backdrop-filter: blur(6px); }
+  .node .n { font-size: 20px; font-weight: 700; color: var(--red-soft); letter-spacing: .15em; }
+  .node .t { font-size: 34px; font-weight: 800; margin-top: 10px; letter-spacing: -0.02em; }
+  .node .d { font-size: 19px; color: #aab2ba; margin-top: 8px; line-height: 1.35; }
+  .node.hot { border-color: rgba(229,32,46,.8); box-shadow: 0 0 60px rgba(229,32,46,.35); background: rgba(229,32,46,.08); }
+  .stat { position: absolute; width: 520px; text-align: left; }
+  .stat .v { font-size: 132px; font-weight: 900; letter-spacing: -0.05em; line-height: 1; }
+  .stat .l { font-size: 26px; color: #c2c9d0; margin-top: 14px; line-height: 1.35; font-weight: 500; }
+  .small { font-size: 20px; color: var(--muted); }
+  #flash { background: #fff; opacity: 0; mix-blend-mode: overlay; }
+</style>
+</head>
+<body>
+<div class="layer" id="bg"><div class="blob" id="blobA"></div><div class="blob" id="blobB"></div></div>
+<div class="layer" id="grid"></div>
+
+<!-- Scene 1: kinetic opening -->
+<div class="layer" id="s1">
+  <div class="kin" id="k1" style="top:330px;font-size:120px;"><span class="line"><span id="k1a">8,300 pages.</span></span></div>
+  <div class="kin" id="k2" style="top:330px;font-size:120px;"><span class="line"><span id="k2a">4 languages.</span></span></div>
+  <div class="kin" id="k3" style="top:330px;font-size:120px;"><span class="line"><span id="k3a">One right answer.</span></span></div>
+  <div class="kin" id="k4" style="top:520px;font-size:34px;font-weight:500;color:#aeb6be;letter-spacing:0"><span class="line"><span id="k4a">Which one is it, and can you prove it?</span></span></div>
+  <div id="logo1" class="logo" style="position:absolute;left:50%;top:400px;transform:translateX(-50%);">
+    <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="word">Evidence Hub</div>
+  </div>
+  <div class="kin" id="tag1" style="top:600px;font-size:44px;font-weight:600;color:#dfe3e7;letter-spacing:-0.01em"><span class="line"><span id="tag1a">Beyond RAG: answers you can verify.</span></span></div>
+</div>
+
+<div class="layer" id="stage"></div>
+
+<!-- Diagram + stats -->
+<div class="layer" id="diagram"></div>
+<div class="layer" id="stats">
+  <div class="kin" id="st0" style="top:150px;font-size:64px;"><span class="line"><span>Measured on real SFS questions.</span></span></div>
+  <div class="stat" id="st1" style="left:150px;top:400px;"><div class="v" id="v1">11 → 18</div><div class="l">of 20 SFS questions correct<br>plain RAG → Evidence Hub</div></div>
+  <div class="stat" id="st2" style="left:720px;top:400px;"><div class="v" id="v2">84%</div><div class="l">exact article numbers<br>(50% with plain RAG)</div></div>
+  <div class="stat" id="st3" style="left:1290px;top:400px;"><div class="v" id="v3">73%</div><div class="l">correct on 40 questions<br>it was never tuned on</div></div>
+  <div class="kin small" id="st4" style="top:880px;"><span class="line"><span>Same model in both runs: Apertus v1.5 70B · 8,300 PDF pages · DE · EN · FR · IT</span></span></div>
+</div>
+
+<!-- Closing -->
+<div class="layer" id="end">
+  <div id="logo2" class="logo" style="position:absolute;left:50%;top:330px;transform:translateX(-50%);">
+    <div class="mark"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="word">Evidence Hub</div>
+  </div>
+  <div class="kin" id="e1" style="top:520px;font-size:52px;font-weight:700;letter-spacing:-0.02em"><span class="line"><span>Every answer points to its source.</span></span></div>
+  <div class="kin" id="e2" style="top:600px;font-size:52px;font-weight:700;letter-spacing:-0.02em;color:var(--red-soft)"><span class="line"><span>If it can’t, it says so.</span></span></div>
+  <div class="kin small" id="e3" style="top:790px;font-size:24px;letter-spacing:.18em;text-transform:uppercase;color:#9aa3ab"><span class="line"><span>Canton Zero · Built on Apertus · Hack Apertus Basel 2026</span></span></div>
+</div>
+
+<div class="layer" id="scrim" style="background:linear-gradient(to top, rgba(8,10,12,.96) 0%, rgba(8,10,12,.82) 24%, rgba(8,10,12,0) 52%), linear-gradient(to right, rgba(8,10,12,.55) 0%, rgba(8,10,12,0) 45%);opacity:0"></div>
+<div id="cap"><div class="eyebrow" id="capE"></div><div class="text" id="capT"></div><div class="sub" id="capS"></div></div>
+<div class="layer" id="chips"></div>
+<div class="layer" id="vignette"></div>
+<div class="layer" id="grain"></div>
+<div class="layer" id="flash"></div>
+
+<script>
+const SHOTS = window.SHOTS_DIR || "../storage/video/shots";
+const W = 1920, H = 1080;
+// ---------- helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eio = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const eout = (x) => 1 - Math.pow(1 - x, 4);
+const expo = (x) => (x === 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const lerp = (a, b, p) => a + (b - a) * p;
+const $ = (id) => document.getElementById(id);
+// fade window: in over [a,a+fi], out over [b-fo,b]
+const win = (t, a, b, fi = .5, fo = .5) => Math.min(eout(seg(t, a, a + fi)), 1 - eio(seg(t, b - fo, b)));
+
+// Keyframe camera: list of {t, fx, fy, s, rx, ry, z}; eased between keys.
+function cam(keys, t) {
+  if (t <= keys[0].t) return keys[0];
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i], b = keys[i + 1];
+    if (t <= b.t) {
+      const p = eio(seg(t, a.t, b.t));
+      const o = {};
+      for (const k of ["fx", "fy", "s", "rx", "ry", "z"]) o[k] = lerp(a[k] ?? 0, b[k] ?? 0, p);
+      o.v = Math.abs(b.s - a.s) / (b.t - a.t) * (p > 0 && p < 1 ? Math.sin(Math.PI * p) : 0); // speed for blur
+      return o;
+    }
+  }
+  return keys[keys.length - 1];
+}
+
+// ---------- build screens ----------
+const stage = $("stage");
+function makeShot(id, images, highlights = []) {
+  const el = document.createElement("div");
+  el.className = "shot"; el.id = id;
+  images.forEach((src, i) => {
+    const img = document.createElement("img");
+    img.src = `${SHOTS}/${src}.png`; img.dataset.i = i; el.appendChild(img);
+  });
+  highlights.forEach(([hid, x, y, w, h]) => {
+    const d = document.createElement("div"); d.className = "hl"; d.id = hid;
+    Object.assign(d.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); el.appendChild(d);
+  });
+  stage.appendChild(el);
+  return el;
+}
+// Coordinates below are in the 1600x1000 UI space of the captures.
+makeShot("home", ["home_top", "home_modules"], [["hlHomeSfs", 822, 168, 552, 292], ["hlHomeAudit", 228, 168, 572, 292]]);
+makeShot("q1", ["q1_0_empty", "q1_1_type1", "q1_1_type2", "q1_1_type3", "q1_1_type4", "q1_2_loading", "q1_3_answer"],
+  [["hlQ1", 190, 140, 770, 215], ["hlQ1src", 1150, 150, 440, 90]]);
+makeShot("q2", ["q2_1_type4", "q2_2_loading", "q2_3_answer"], [["hlQ2", 1160, 560, 430, 400]]);
+makeShot("q3", ["q3_1_type4", "q3_3_answer"], [["hlQ3", 190, 140, 770, 270], ["hlQ3pdf", 1160, 590, 430, 410]]);
+makeShot("q4", ["q4_1_type4", "q4_3_answer"], [["hlQ4", 190, 140, 770, 240]]);
+makeShot("au", ["audit_00", "audit_01"], [["hlScore", 235, 300, 330, 140], ["hlChain", 1005, 500, 370, 320], ["hlQuote", 270, 160, 700, 80]]);
+
+// ---------- diagram ----------
+const dg = $("diagram");
+const steps = [["01", "Extract", "Tables kept as cells, with page and row"], ["02", "Structure", "Product data with exact vocabulary"],
+  ["03", "Retrieve", "Meaning plus exact product codes"], ["04", "Compute", "Ranges and checks run in code"], ["05", "Verify", "Every fact must match its source"]];
+const NX = [110, 455, 800, 1145, 1490], NY = 450;
+dg.innerHTML = `<div class="kin" id="dgT" style="top:200px;font-size:72px"><span class="line"><span>Code verifies evidence.</span></span></div>
+<div class="kin" id="dgT2" style="top:290px;font-size:72px;color:var(--red-soft)"><span class="line"><span>AI explains the answer.</span></span></div>
+<svg width="1920" height="1080"><path id="dgLine" d="M ${NX[0] + 135} ${NY + 85} L ${NX[4] + 135} ${NY + 85}" stroke="url(#gr)" stroke-width="3" fill="none"/>
+<defs><linearGradient id="gr"><stop offset="0" stop-color="#E5202E" stop-opacity=".2"/><stop offset=".5" stop-color="#ff5a64"/><stop offset="1" stop-color="#E5202E" stop-opacity=".2"/></linearGradient></defs></svg>` +
+  steps.map(([n, t, d], i) => `<div class="node${i === 3 ? " hot" : ""}" id="nd${i}" style="left:${NX[i]}px;top:${NY}px"><div class="n">${n}</div><div class="t">${t}</div><div class="d">${d}</div></div>`).join("") +
+  `<div class="kin small" id="dgF" style="top:720px;font-size:26px;color:#aab2ba"><span class="line"><span>Apertus v1.5 70B writes the answer only from verified facts, with a citation for each one.</span></span></div>`;
+const dgLen = NX[4] - NX[0];
+
+// ---------- chips ----------
+const chipsEl = $("chips");
+function chip(id, html, x, y, red) {
+  const c = document.createElement("div"); c.className = "chip"; c.id = id;
+  c.innerHTML = `<span class="dot${red ? " red" : ""}"></span>${html}`; Object.assign(c.style, { left: x + "px", top: y + "px" }); chipsEl.appendChild(c);
+}
+chip("cLat", "Answered in 6.8 s · cited to page 2", 1210, 120);
+chip("cRule", "0.0 s · no model call · asks back", 1240, 120);
+chip("cBtc", "Fingerprint on Bitcoin · OpenTimestamps", 1100, 120, true);
+chip("cLive", "Live · real SFS documents · Apertus 70B", 120, 90);
+
+// ---------- captions ----------
+const caps = [
+  [8.6, 16.6, "The platform", "One engine that checks every answer against its source.", "Industrial documentation today. Research papers next."],
+  [17.4, 26.6, "SFS product knowledge", "The exact row. Cited to the page.", "35 to 300 mm, material number 2156413, from the BS-6,1 product sheet."],
+  [27.4, 35.0, "Computed, not guessed", "Read from SFS tables by code.", "Every sleeve and screw that fits a 250 mm build-up."],
+  [35.8, 41.6, "False premise", "BS-6,1 in 320 mm does not exist.", "It says so, and lists the lengths that do."],
+  [42.4, 46.6, "No guessing", "Too vague? It asks back.", "Which sleeve, which screw, which substrate."],
+  [47.4, 56.6, "Research audit", "Every quote checked against the text.", "Quotes the document does not contain are struck through."],
+];
+function setCaption(t) {
+  const c = caps.find(([a, b]) => t >= a - .1 && t <= b + .1);
+  const cap = $("cap");
+  if (!c) { cap.style.opacity = 0; $("scrim").style.opacity = 0; return; }
+  const [a, b, e, tx, sub] = c;
+  if ($("capT").textContent !== tx) { $("capE").textContent = e; $("capT").textContent = tx; $("capS").textContent = sub; }
+  const pin = eout(seg(t, a, a + .7)), pout = eio(seg(t, b - .45, b));
+  cap.style.opacity = pin * (1 - pout);
+  $("scrim").style.opacity = Math.min(1, eout(seg(t, a - .3, a + .5))) * (1 - eio(seg(t, b - .2, b + .4)));
+  cap.style.transform = `translateY(${(1 - pin) * 40 + pout * -20}px)`;
+  $("capT").style.clipPath = `inset(0 ${100 - eout(seg(t, a + .1, a + .9)) * 100}% 0 0)`;
+}
+
+// ---------- per-shot state ----------
+function imgSwap(id, times, t) {
+  // times[i] = when image i starts showing (crossfade .18 s)
+  const imgs = $(id).querySelectorAll("img");
+  imgs.forEach((img, i) => {
+    const on = seg(t, times[i], times[i] + .18);
+    const next = times[i + 1] !== undefined ? seg(t, times[i + 1] + .18, times[i + 1] + .36) : 0;
+    img.style.opacity = i === 0 ? 1 - (next) : on * (1 - next);
+  });
+}
+function hl(id, t, a, b) {
+  const p = win(t, a, b, .4, .35);
+  const el = $(id); el.style.opacity = p; el.style.transform = `scale(${1.04 - .04 * eout(seg(t, a, a + .5))})`;
+}
+function place(id, c, op, blurV = 0) {
+  const el = $(id);
+  el.style.opacity = op;
+  el.style.display = op > 0.001 ? "block" : "none";
+  const tx = W / 2 - c.fx, ty = H / 2 - c.fy;
+  el.style.transform = `translate3d(${tx}px, ${ty}px, ${c.z ?? 0}px) rotateX(${c.rx ?? 0}deg) rotateY(${c.ry ?? 0}deg) scale(${c.s})`;
+  el.style.transformOrigin = `${c.fx}px ${c.fy}px`;
+  el.style.filter = blurV > .02 ? `blur(${Math.min(6, blurV * 10)}px)` : "none";
+}
+
+// ---------- master render ----------
+window.DURATION = 80;
+window.render = function (t) {
+  // background drift
+  $("blobA").style.transform = `translate(${-200 + Math.sin(t * .25) * 260}px, ${-260 + Math.cos(t * .21) * 180}px)`;
+  $("blobB").style.transform = `translate(${1200 + Math.cos(t * .19) * 240}px, ${420 + Math.sin(t * .23) * 160}px)`;
+  $("grid").style.transform = `translateY(${-(t * 6) % 80}px)`;
+  $("grid").style.opacity = .5 + .5 * win(t, 0, 80, 1, 1);
+
+  // ===== Scene 1: 0–8 =====
+  const k = (id, a, b, from = 110) => {
+    const el = $(id); const pin = expo(seg(t, a, a + .55)), pout = eio(seg(t, b - .35, b));
+    el.style.opacity = t >= a && t <= b ? 1 : 0;
+    el.querySelector(".line > span").style.transform = `translateY(${(1 - pin) * from + pout * -from}%)`;
+  };
+  k("k1", .3, 1.55); k("k2", 1.55, 2.8); k("k3", 2.8, 4.6); k("k4", 3.3, 4.6);
+  const lg = $("logo1"); const lp = expo(seg(t, 4.7, 5.6)), lo = eio(seg(t, 7.4, 8.1));
+  lg.style.opacity = t > 4.6 && t < 8.2 ? lp * (1 - lo) : 0;
+  lg.style.transform = `translateX(-50%) scale(${.86 + .14 * lp + .06 * lo}) translateY(${-lo * 30}px)`;
+  lg.style.filter = `blur(${(1 - lp) * 14 + lo * 8}px)`;
+  k("tag1", 5.4, 8.0, 120);
+  $("s1").style.display = t < 8.3 ? "block" : "none";
+
+  // ===== Scene 2: home 8–17 =====
+  const homeCam = cam([
+    { t: 8.0, fx: 800, fy: 640, s: .62, rx: 38, ry: -12, z: -400 },
+    { t: 10.2, fx: 800, fy: 470, s: .86, rx: 8, ry: -4, z: 0 },
+    { t: 12.6, fx: 700, fy: 360, s: 1.05, rx: 0, ry: 0 },
+    { t: 14.2, fx: 800, fy: 330, s: .98, rx: 0, ry: 0 },
+    { t: 17.0, fx: 1090, fy: 320, s: 1.25, rx: -3, ry: 6, z: 0 },
+  ], t);
+  imgSwap("home", [8.0, 13.6], t);
+  place("home", homeCam, win(t, 8.0, 17.2, .8, .5), homeCam.v);
+  hl("hlHomeSfs", t, 14.6, 17.0); hl("hlHomeAudit", t, 15.2, 16.8);
+
+  // ===== Feature 1: q1 17–27 =====
+  const q1c = cam([
+    { t: 17.0, fx: 800, fy: 520, s: .72, rx: 0, ry: -18, z: -200 },
+    { t: 18.2, fx: 800, fy: 600, s: .9, rx: 0, ry: -6 },
+    { t: 20.6, fx: 560, fy: 860, s: 1.25 },   // the question being typed
+    { t: 22.0, fx: 560, fy: 820, s: 1.18 },
+    { t: 23.4, fx: 580, fy: 250, s: 1.55 },   // the answer
+    { t: 25.4, fx: 760, fy: 300, s: 1.15 },
+    { t: 27.0, fx: 1300, fy: 300, s: 1.35, ry: 8 },
+  ], t);
+  imgSwap("q1", [17, 19.0, 19.6, 20.2, 20.8, 21.6, 22.6], t);
+  place("q1", q1c, win(t, 17.0, 27.2, .6, .4), q1c.v);
+  hl("hlQ1", t, 23.0, 25.6); hl("hlQ1src", t, 25.4, 27.0);
+
+  // ===== Feature 2: q2 27–35.5 =====
+  const q2c = cam([
+    { t: 27.0, fx: 1300, fy: 300, s: 1.0, ry: 14, z: -300 },
+    { t: 28.2, fx: 800, fy: 500, s: .95, ry: 0 },
+    { t: 30.0, fx: 820, fy: 500, s: .98 },
+    { t: 31.4, fx: 1375, fy: 760, s: 1.9 },   // PDF table in the sources panel
+    { t: 34.0, fx: 1375, fy: 760, s: 2.05 },
+    { t: 35.6, fx: 1000, fy: 600, s: 1.2, rx: -6 },
+  ], t);
+  imgSwap("q2", [27, 28.0, 29.2], t);
+  place("q2", q2c, win(t, 27.0, 35.7, .5, .4), q2c.v);
+  hl("hlQ2", t, 31.2, 35.3);
+
+  // ===== Feature 3: q3 35.5–42 =====
+  const q3c = cam([
+    { t: 35.5, fx: 1000, fy: 600, s: .8, rx: 10, z: -300 },
+    { t: 36.6, fx: 800, fy: 500, s: .96, rx: 0 },
+    { t: 38.0, fx: 600, fy: 290, s: 1.55 },
+    { t: 40.2, fx: 1370, fy: 800, s: 1.7 },
+    { t: 42.0, fx: 1100, fy: 700, s: 1.3 },
+  ], t);
+  imgSwap("q3", [35.5, 36.7], t);
+  place("q3", q3c, win(t, 35.5, 42.1, .5, .4), q3c.v);
+  hl("hlQ3", t, 37.6, 40.0); hl("hlQ3pdf", t, 40.0, 41.9);
+
+  // ===== Feature 4: q4 42–47 =====
+  const q4c = cam([
+    { t: 42.0, fx: 800, fy: 500, s: .78, ry: -14, z: -260 },
+    { t: 43.0, fx: 800, fy: 500, s: .95, ry: 0 },
+    { t: 44.4, fx: 580, fy: 260, s: 1.6 },
+    { t: 47.0, fx: 600, fy: 270, s: 1.7 },
+  ], t);
+  imgSwap("q4", [42.0, 43.3], t);
+  place("q4", q4c, win(t, 42.0, 47.1, .5, .4), q4c.v);
+  hl("hlQ4", t, 44.0, 46.9);
+
+  // ===== Feature 5: audit 47–57 =====
+  const auc = cam([
+    { t: 47.0, fx: 800, fy: 500, s: .7, rx: 24, z: -300 },
+    { t: 48.4, fx: 800, fy: 480, s: .92, rx: 0 },
+    { t: 50.0, fx: 420, fy: 370, s: 1.55 },     // 5/10 quotes found
+    { t: 51.8, fx: 1190, fy: 650, s: 1.55 },    // integrity chain + Bitcoin
+    { t: 53.6, fx: 1150, fy: 650, s: 1.5 },
+    { t: 54.0, fx: 640, fy: 260, s: 1.5 },      // struck-through quote (second image)
+    { t: 57.0, fx: 640, fy: 300, s: 1.7 },
+  ], t);
+  imgSwap("au", [47.0, 53.7], t);
+  place("au", auc, win(t, 47.0, 57.2, .5, .5), auc.v);
+  hl("hlScore", t, 49.4, 51.4); hl("hlChain", t, 51.4, 53.6); hl("hlQuote", t, 54.4, 56.9);
+
+  // chips
+  const ch = (id, a, b) => { const p = win(t, a, b, .45, .35); const el = $(id); el.style.opacity = p; el.style.transform = `translateY(${(1 - p) * -20}px) scale(${.96 + .04 * p})`; };
+  ch("cLive", 17.6, 46.8); ch("cLat", 23.6, 26.8); ch("cRule", 44.2, 46.8); ch("cBtc", 51.6, 53.8);
+
+  setCaption(t);
+
+  // ===== Scene 4: diagram 57–63.5, stats 63.5–69 =====
+  const dOn = win(t, 57.2, 63.8, .5, .5);
+  dg.style.opacity = dOn; dg.style.display = dOn > 0 ? "block" : "none";
+  const dk = (id, a) => { const el = $(id); const p = expo(seg(t, a, a + .6)); el.querySelector(".line > span").style.transform = `translateY(${(1 - p) * 110}%)`; };
+  dk("dgT", 57.4); dk("dgT2", 57.9); dk("dgF", 61.0);
+  const lineP = eio(seg(t, 58.6, 60.6));
+  const path = $("dgLine"); path.style.strokeDasharray = dgLen; path.style.strokeDashoffset = dgLen * (1 - lineP);
+  for (let i = 0; i < 5; i++) {
+    const p = eout(seg(t, 58.5 + i * .4, 59.2 + i * .4));
+    const n = $("nd" + i); n.style.opacity = p; n.style.transform = `translateY(${(1 - p) * 40}px) scale(${.94 + .06 * p})`;
+  }
+  const sOn = win(t, 63.6, 69.4, .4, .5);
+  const stats = $("stats"); stats.style.opacity = sOn; stats.style.display = sOn > 0 ? "block" : "none";
+  dk("st0", 63.7); dk("st4", 66.0);
+  [["st1", 64.2], ["st2", 64.7], ["st3", 65.2]].forEach(([id, a]) => {
+    const p = eout(seg(t, a, a + .7)); const el = $(id); el.style.opacity = p; el.style.transform = `translateY(${(1 - p) * 50}px)`;
+  });
+  const cnt = (a, from, to) => Math.round(lerp(from, to, eout(seg(t, a, a + 1.4))));
+  $("v1").textContent = `11 → ${cnt(64.2, 11, 18)}`;
+  $("v2").textContent = `${cnt(64.7, 50, 84)}%`;
+  $("v3").textContent = `${cnt(65.2, 0, 73)}%`;
+
+  // ===== Scene 5: closing 69.5–80 =====
+  const eOn = win(t, 69.6, 80, .6, 1.2);
+  const end = $("end"); end.style.opacity = eOn; end.style.display = eOn > 0 ? "block" : "none";
+  const l2 = expo(seg(t, 69.8, 70.9));
+  $("logo2").style.transform = `translateX(-50%) scale(${.8 + .2 * l2})`; $("logo2").style.filter = `blur(${(1 - l2) * 16}px)`; $("logo2").style.opacity = l2;
+  dk("e1", 71.3); dk("e2", 72.1); dk("e3", 73.4);
+
+  // flash on scene cuts (subtle)
+  const cuts = [8.0, 17.0, 27.0, 35.5, 42.0, 47.0, 57.0, 63.6, 69.6];
+  const f = Math.max(...cuts.map((c) => Math.max(0, 1 - Math.abs(t - c) / .22)));
+  $("flash").style.opacity = f * .18;
+};
+
+window.ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((img) => img.decode().catch(() => null)));
+  window.render(0);
+  return true;
+})();
+</script>
+</body>
+</html>
