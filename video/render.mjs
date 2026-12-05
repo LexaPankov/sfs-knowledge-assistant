@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const [mode = "stills", ...rest] = process.argv.slice(2);
-const html = "file://" + resolve("composition.html");
+const html = "file://" + resolve(process.env.COMP ?? "composition.html");
 const shots = "file://" + resolve("../storage/video/shots");
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--hide-scrollbars", "--allow-file-access-from-files"] });

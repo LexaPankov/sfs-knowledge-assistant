@@ -1,0 +1,75 @@
+1
+00:00:00,300 --> 00:00:05,600
+Research is only as good as its evidence.
+
+2
+00:00:05,800 --> 00:00:08,600
+Evidence Hub: decentralized science, verified by algorithms.
+
+3
+00:00:08,800 --> 00:00:16,000
+Verify the research. Fund the science. Preserve the evidence.
+
+4
+00:00:16,200 --> 00:00:20,400
+We check every claim of a paper against the works it cites.
+
+5
+00:00:20,600 --> 00:00:24,800
+Declared funding is compared with registry data, to flag paid research.
+
+6
+00:00:25,000 --> 00:00:28,000
+Each report gets a fingerprint on Bitcoin. Anyone can verify it.
+
+7
+00:00:28,200 --> 00:00:33,600
+Every quote is matched against the text. Invented ones are struck out.
+
+8
+00:00:33,800 --> 00:00:37,800
+Backers fund follow-up research, milestone by milestone.
+
+9
+00:00:38,000 --> 00:00:42,600
+Our edge is a library of verification algorithms.
+
+10
+00:00:42,800 --> 00:00:46,800
+Same model, same 20 SFS questions: 11 correct with plain RAG, 18 with ours.
+
+11
+00:00:47,000 --> 00:00:50,000
+We built the full pipeline for SFS technical documentation.
+
+12
+00:00:50,200 --> 00:00:54,600
+Ask in any language. You get the exact row, with the page.
+
+13
+00:00:54,800 --> 00:00:58,200
+Live: twelve stages, every service timed.
+
+14
+00:00:58,400 --> 00:01:02,800
+Ranges come from the SFS tables, computed in code, not guessed.
+
+15
+00:01:03,000 --> 00:01:06,800
+If a claim is not supported, the answer goes to a specialist.
+
+16
+00:01:07,000 --> 00:01:09,800
+If a product does not exist, it says so.
+
+17
+00:01:10,000 --> 00:01:19,600
+Example: one support desk saves hundreds of hours a year.
+
+18
+00:01:19,800 --> 00:01:24,600
+AI, pipelines and blockchain, on open models you can run yourself.
+
+19
+00:01:25,000 --> 00:01:28,600
+Evidence Hub. Every claim points to its source.

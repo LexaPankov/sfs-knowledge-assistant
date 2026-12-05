@@ -26,6 +26,24 @@ TICKS = [19.0, 19.6, 20.2, 20.8, 22.6, 23.0, 25.4, 29.2, 31.2, 36.7, 37.6, 40.0,
          58.5, 58.9, 59.3, 59.7, 60.1, 64.2, 64.7, 65.2]
 IMPACTS = [4.7, 69.8]
 
+if len(sys.argv) > 2 and sys.argv[2] == "showcase":
+    # showcase.html: 90 s, cuts on its scene changes
+    DUR = 90.0
+    PROGRESSION = [("Am", 0, 8.6), ("F", 8.6, 16), ("C", 16, 22), ("G", 22, 28), ("Am", 28, 33.8), ("F", 33.8, 38),
+                   ("Fmaj7", 38, 42.8), ("G", 42.8, 47), ("Am", 47, 54.8), ("F", 54.8, 63), ("C", 63, 70),
+                   ("Fmaj7", 70, 75), ("G", 75, 79.7), ("Am", 79.7, 84.8), ("C", 84.8, 90)]
+    CUTS = [8.6, 16.0, 28.0, 33.8, 38.0, 47.0, 50.0, 54.8, 63.0, 67.0, 70.0, 79.7, 84.8]
+    TICKS = [11.4, 11.9, 12.4, 17.0, 18.4, 21.2, 25.4, 29.0, 30.6, 32.0, 39.2, 39.65, 40.1, 40.55, 41.0, 41.45,
+             43.0, 43.6, 51.2, 52.3, 58.8, 59.6, 61.0, 63.8, 65.8, 67.6, 70.8, 71.3, 74.4, 76.0, 80.3, 80.7, 81.1]
+    IMPACTS = [5.6, 47.4, 85.0]
+    PULSE = (8.6, 76.0)
+    RISERS = [(44.8, 2.2), (82.6, 2.4)]
+    HATS = (10.6, 62.0)
+else:
+    PULSE = (8.0, 61.0)
+    RISERS = [(54.8, 2.2), (67.2, 2.4)]
+    HATS = (17.0, 40.0)
+
 inputs, labels, filters = [], [], []
 
 
@@ -52,13 +70,13 @@ for name, a, b in PROGRESSION:
     add(expr, dur, a, f"lowpass=f=2400,afade=t=in:d={fin},afade=t=out:st={dur - fout}:d={fout},volume=0.55")
 
 # Pulse (soft kick) on every beat from the platform scene to the closing.
-kick = f"if(between(t\\,0\\,61)\\,sin(2*PI*(48+70*exp(-28*mod(t\\,{BEAT})))*mod(t\\,{BEAT}))*exp(-7*mod(t\\,{BEAT}))\\,0)"
-add(kick, 61, 8.0, "lowpass=f=160,volume=0.36")
+kick = f"if(between(t\\,0\\,{PULSE[1] - PULSE[0]})\\,sin(2*PI*(48+70*exp(-28*mod(t\\,{BEAT})))*mod(t\\,{BEAT}))*exp(-7*mod(t\\,{BEAT}))\\,0)"
+add(kick, PULSE[1] - PULSE[0], PULSE[0], "lowpass=f=160,volume=0.36")
 # Hats on the off-beats during the feature walk-through.
 hat = f"(random(0)*2-1)*exp(-55*mod(t+{BEAT/2}\\,{BEAT}))"
-add(hat, 40, 17.0, "highpass=f=7000,afade=t=in:d=2,afade=t=out:st=38:d=2,lowpass=f=11000,volume=0.05")
+add(hat, HATS[1], HATS[0], f"highpass=f=7000,afade=t=in:d=2,afade=t=out:st={HATS[1] - 2}:d=2,lowpass=f=11000,volume=0.05")
 # Risers before the diagram and before the closing.
-for start, length in [(54.8, 2.2), (67.2, 2.4)]:
+for start, length in RISERS:
     add(f"(random(1)*2-1)*pow(t/{length}\\,2.2)", length, start, "bandpass=f=3000:w=2500,volume=0.22")
 # Whooshes centred on every cut.
 for c in CUTS:

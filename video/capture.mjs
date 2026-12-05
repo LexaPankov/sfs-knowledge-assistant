@@ -104,4 +104,30 @@ if (!only || only === "papers") {
   }
 }
 
+// The pipeline dashboard under each answer: live frames while the answer is
+// produced, then the measured trace.
+async function askPipeline(prefix, question) {
+  await go("/sfs");
+  const box = await page.waitForSelector("textarea");
+  await box.type(question, { delay: 4 });
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 8; i++) await shot(`${prefix}_live${i}`, { settle: 380 });
+  await page.waitForFunction(() => /Waterfall/i.test(document.body.innerText), { timeout: 90000, polling: 300 });
+  await sleep(2600); // bars and rows animate in
+  await shot(`${prefix}_done0`, { settle: 200 });
+  for (const [i, y] of [[1, 380], [2, 760]]) {
+    await scrollTo(y);
+    await shot(`${prefix}_done${i}`, { settle: 500 });
+  }
+}
+
+if (only === "pipeline3") {
+  await askPipeline("p3", process.argv[4] ?? "What is the difference between isofast, isotak and isoweld?");
+}
+
+if (only === "pipeline") {
+  await askPipeline("p1", "Bis zu welcher Länge gibt es die BS-6,1 und welche Materialnummer hat die 300 mm?");
+  await askPipeline("p2", "Welche TIA und Tüllenlänge brauche ich für 250 mm Aufbau auf Beton?");
+}
+
 await browser.close();
