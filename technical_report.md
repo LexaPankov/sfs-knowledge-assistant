@@ -7,7 +7,7 @@ Apertus v1.5.
 - **Challenge:** SFS Product Knowledge Assistant - Trusted answers from technical product documentation
 - **Event:** On-site Basel
 - **Team:** Canton Zero — `member`, `member`, `member`
-- **Demo:** <https://youtu.be/a1tIdxoWdQM>
+- **Demo:** <https://youtu.be/uos3q8sEW6A>
 - **Code:** this repository, branch `main`
 
 ## 1. Summary
