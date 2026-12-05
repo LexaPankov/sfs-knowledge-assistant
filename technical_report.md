@@ -7,7 +7,7 @@ Apertus v1.5.
 - **Challenge:** SFS Product Knowledge Assistant - Trusted answers from technical product documentation
 - **Event:** On-site Basel
 - **Team:** Canton Zero — `member`, `member`, `member`
-- **Demo:** `link to video`
+- **Demo:** <https://youtu.be/a1tIdxoWdQM>
 - **Code:** this repository, branch `main`
 
 ## 1. Summary
@@ -38,7 +38,7 @@ about 6 s; prices and wind design are answered instantly.
 ## 2. Architecture
 
 ```
- Browser (web/)                     ── HTML/CSS/JS, no framework
+ Browser (apps/web)                 ── React UI: answers, sources, pipeline view
    │  POST /api/v1/ask | /compare
    ▼
  Rust API (Axum, src/)               ── validation, exact-answer cache, citation checks
