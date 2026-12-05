@@ -108,7 +108,20 @@ ffmpeg -i ../storage/video/showcase/video_silent.mp4 -i ../storage/video/showcas
 | 1:48–1:54 | Stack | AI × Pipelines × Blockchain |
 | 1:54–2:00 | Close | Logo, “Every claim points to its source. If it can’t, we say so.”, Canton Zero, fade to black |
 
-## Voice-over (optional, about 260 words)
+## AI voice-over
+
+`showcase_vo.mp4` adds a voice made locally with Kokoro-82M (Apache 2.0) through
+mlx-audio, voice `am_michael`; nothing leaves the machine. `voiceover.py` holds
+the lines and their slots, synthesises each one, speeds it up at most ×1.15 to
+fit, never lets two lines overlap, and ducks the music under the voice.
+
+```sh
+storage/tools/mlx-venv/bin/pip install mlx-audio "misaki[en]"   # once; the model downloads on first run
+storage/tools/mlx-venv/bin/python video/voiceover.py storage/video/showcase/video_silent.mp4 \
+  storage/video/showcase_music.wav storage/video/showcase/showcase_vo.mp4
+```
+
+## Voice-over for a human speaker (about 260 words)
 
 - **0:00** — Every decision rests on a document. But can you trust it?
 - **0:04** — In research: who paid for the study? Do the citations really back the claims? And can a result be quietly changed later?
