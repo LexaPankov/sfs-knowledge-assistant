@@ -71,17 +71,20 @@ Record over the finished video; each line starts at the time shown.
 
 ---
 
-# Showcase — 90 s platform film
+# Showcase — 2 min platform film
 
-`showcase.mp4`: 90 s, 1920×1080, 30 fps. Black with cyan, blue and violet
+`showcase.mp4`: 120 s, 1920×1080, 30 fps. Black with cyan, blue and violet
 accents; subtitles are burned in, so it works without sound; it starts and ends
 on black, so it loops cleanly. `showcase.srt` carries the same subtitles.
+
+The scenes after the opening are timed on a 90 s scene clock; `KN`/`KO` in
+`showcase.html` (and the same table in `audio.py`) stretch it to the film.
 
 ```sh
 cd video
 node capture.mjs ../storage/video/shots pipeline     # pipeline dashboard, live + measured
 node capture.mjs ../storage/video/shots pipeline3 "<a question not asked yet>"
-COMP=showcase.html node render.mjs stills 12 30 59.5 75
+COMP=showcase.html node render.mjs stills 6 25 60 100
 COMP=showcase.html node render.mjs video ../storage/video/showcase/video_silent.mp4 30
 python3 audio.py ../storage/video/showcase_music.wav showcase
 ffmpeg -i ../storage/video/showcase/video_silent.mp4 -i ../storage/video/showcase_music.wav \
@@ -90,38 +93,40 @@ ffmpeg -i ../storage/video/showcase/video_silent.mp4 -i ../storage/video/showcas
 
 | Time | Scene | On screen |
 | --- | --- | --- |
-| 0:00–0:09 | Hook | “Who paid for this study?” / “Does the source really say that?” / “Can anyone prove it later?” → logo, “Decentralized science, verified by algorithms.” |
-| 0:09–0:16 | Platform | Home page in 3D: “Verify the research. Fund the science. Preserve the evidence.” Chips: Verify, Fund, Preserve |
-| 0:16–0:28 | Research audit | Paper Check on *Attention Is All You Need*: claims vs. cited works, declared funding vs. registry data (disclosure mismatch), report timestamped in Bitcoin |
-| 0:28–0:34 | Quote check | Uploaded paper: 5/10 quotes verbatim, integrity chain, invented quote struck through |
-| 0:34–0:38 | Fund | Campaigns for audited papers, milestone by milestone |
-| 0:38–0:47 | The edge | Six verification algorithms (hybrid search, knowledge base, table solvers, citation gate, claim verifier, Bitcoin proof); 11/20 plain RAG vs 18/20 pipeline |
-| 0:47–0:50 | SFS | Counter to 8,300 PDF pages · 4 languages |
-| 0:50–0:55 | Exact answer | BS-6,1 question → exact row and material number, cited |
-| 0:55–1:03 | Live pipeline | The dashboard while Apertus works, then measured stages: computed fact from the SFS table (0.1 ms), time by service |
-| 1:03–1:07 | Self-check | Claim verifier flags an unsupported claim → “Specialist review” |
-| 1:07–1:10 | False premise | BS-6,1×320 → “not documented”, lists the real lengths |
-| 1:10–1:20 | Business impact | 10 min (assumed) vs 6 s (measured) → ≈ 730 h and ≈ CHF 87,000 a year for one support desk, assumptions on screen |
-| 1:20–1:25 | Stack | AI × Pipelines × Blockchain: Apertus 70B, Rust/Qdrant/MLX pipeline, Bitcoin via OpenTimestamps |
-| 1:25–1:30 | Close | Logo, “Every claim points to its source. If it can’t, we say so.”, Canton Zero, fade to black |
+| 0:00–0:04 | Opening | “Every decision rests on a document.” / “But can you trust it?” |
+| 0:04–0:17 | The problem | Problem 01 · Research, *claims you can’t check*: funding not disclosed, citations that don’t back the claim, results changed later without a trace. Problem 02 · Industry, *answers you can’t find*: thousands of PDF pages in four languages, one wrong article number means the wrong part on site, generic chatbots invent numbers |
+| 0:17–0:22 | Root cause | “One root cause: claims without verifiable evidence.” → logo, “Decentralized science, verified by algorithms.” |
+| 0:22–0:33 | Platform | Home page: Verify / Fund / Preserve; the two modules (research audit, SFS product knowledge); “How an audit works” |
+| 0:33–0:47 | Research audit | Paper Check on *Attention Is All You Need*: claims vs. cited works, declared funding vs. registry data, report timestamped in Bitcoin |
+| 0:47–0:54 | Quote check | Uploaded paper: 5/10 quotes verbatim, integrity chain, invented quote struck through |
+| 0:54–0:58 | Fund | Campaigns for audited papers, milestone by milestone |
+| 0:58–1:09 | The edge | Six verification algorithms; 11/20 plain RAG vs 18/20 pipeline, same model |
+| 1:09–1:18 | SFS | 8,300 PDF pages · 4 languages; BS-6,1 question → exact row and material number, cited |
+| 1:18–1:28 | Live pipeline | The dashboard while Apertus works, then measured stages: computed fact from the SFS table, time by service |
+| 1:28–1:37 | Self-check | Claim verifier flags an unsupported claim → specialist review; BS-6,1×320 → “not documented” |
+| 1:37–1:48 | Business impact | 10 min (assumed) vs 6 s (measured) → ≈ 730 h and ≈ CHF 87,000 a year for one support desk, assumptions on screen |
+| 1:48–1:54 | Stack | AI × Pipelines × Blockchain |
+| 1:54–2:00 | Close | Logo, “Every claim points to its source. If it can’t, we say so.”, Canton Zero, fade to black |
 
-## Voice-over (optional, about 200 words)
+## Voice-over (optional, about 260 words)
 
-- **0:00** — Who paid for this study? Does the source really say that? And can anyone prove it later?
-- **0:06** — This is Evidence Hub: decentralized science, verified by algorithms.
-- **0:09** — Verify the research. Fund the science. Preserve the evidence.
-- **0:16** — Give it a paper. It checks every claim against the works it cites, and compares the declared funding with registry data, so paid research stands out.
-- **0:25** — Every report gets a fingerprint on Bitcoin. Anyone can check it, for free.
-- **0:28** — Every quote is matched against the text. Invented ones are struck out.
-- **0:34** — Backers can then fund follow-up research, milestone by milestone.
-- **0:38** — Our edge is not the model. It is how we verify: a library of algorithms, from hybrid search to table solvers to a second verification pass.
-- **0:47** — We proved it on SFS: eight thousand three hundred pages of technical documentation, in four languages.
-- **0:50** — Ask a question, get the exact row, with the page.
-- **0:55** — Every answer runs through twelve stages, and you can watch each one. Ranges come from the SFS tables, computed in code.
-- **1:03** — If a claim is not supported, the answer goes to a specialist. If a product does not exist, it says so.
-- **1:10** — For one support desk, that is hundreds of hours a year.
-- **1:20** — AI, pipelines and blockchain, on open models you can run yourself.
-- **1:25** — Evidence Hub. Every claim points to its source. If it can’t, we say so.
+- **0:00** — Every decision rests on a document. But can you trust it?
+- **0:04** — In research: who paid for the study? Do the citations really back the claims? And can a result be quietly changed later?
+- **0:10** — In industry, the answer hides in thousands of PDF pages, in four languages. One wrong article number, and the wrong part goes on the roof. Generic AI chatbots just make the numbers up.
+- **0:17** — Both problems have one root cause: claims without verifiable evidence.
+- **0:20** — This is Evidence Hub: decentralized science, verified by algorithms.
+- **0:22** — Verify the research. Fund the science. Preserve the evidence.
+- **0:33** — Give it a paper. It checks every claim against the works it cites, and compares the declared funding with registry data, so paid research stands out.
+- **0:42** — Every report gets a fingerprint on Bitcoin. Anyone can check it, for free.
+- **0:47** — Every quote is matched against the text. Invented ones are struck out.
+- **0:54** — Backers can then fund follow-up research, milestone by milestone.
+- **0:58** — Our edge is not the model. It is how we verify: a library of algorithms, from hybrid search to table solvers to a second verification pass. Same model, same questions: eleven correct out of twenty with plain RAG, eighteen with our pipeline.
+- **1:09** — We proved it on SFS: eight thousand three hundred pages of technical documentation. Ask a question, get the exact row, with the page.
+- **1:18** — Every answer runs through twelve stages, and you can watch each one. Ranges come from the SFS tables, computed in code, not guessed.
+- **1:28** — If a claim is not supported, the answer goes to a specialist. If a product does not exist, it says so.
+- **1:37** — For one support desk, that is hundreds of hours a year.
+- **1:48** — AI, pipelines and blockchain, on open models you can run yourself.
+- **1:54** — Evidence Hub. Every claim points to its source. If it can’t, we say so.
 
 ## Honesty notes (showcase)
 
@@ -129,6 +134,7 @@ ffmpeg -i ../storage/video/showcase/video_silent.mp4 -i ../storage/video/showcas
   for those requests; the Keera gateway was slow at capture time, so Apertus
   dominates them (the 6 s figure is the median from the evaluation runs).
 - 11 → 18 of 20: training questions, same model (`technical_report.md` §5).
+- The problem cards state problems, not statistics; no figures are claimed.
 - The business-impact numbers are an illustration. 6 s is measured; 10 min per
   manual lookup, 20 questions a day, 220 days and CHF 120 per hour are
   assumptions, shown on screen.
