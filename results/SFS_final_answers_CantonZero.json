@@ -1,0 +1,277 @@
+{
+  "team": "Canton Zero",
+  "repo": "https://github.com/LexaPankov/sfs-knowledge-assistant",
+  "answers": [
+    {
+      "id": "FS-001",
+      "answer": "Mit der BS-6,1 können folgende Lastverteilteller und Tüllen kombiniert werden:\n\nLastverteilteller: FI-P-6,8\nTüllen: BSA-P-50, BSA-P-70×70, FI-R-20n, RP48n, RP50n, RP75n, T25-32-M6-RINGn, TPA-P-70, TPA50n, ZH-12-RING\n\nHinweis: Die Kombinationen sind in den Produktinformationen auf Seite 3 und 4 der BS-6.1-Produktinformationen dokumentiert.",
+      "sources": [
+        {
+          "document": "BS-6.1_Product Sheet_EN_V3.01.pdf",
+          "page": "3"
+        },
+        {
+          "document": "BS-6.1_Product Sheet_EN_V3.01.pdf",
+          "page": "1-5"
+        }
+      ],
+      "response_time_s": 19.3
+    },
+    {
+      "id": "FS-002",
+      "answer": "Die Bohrleistung (Drehzahl) der IR2-4,8 ist in den bereitgestellten Dokumenten nicht angegeben.",
+      "sources": [],
+      "response_time_s": 12.8
+    },
+    {
+      "id": "FS-005",
+      "answer": "Die Dokumente enthalten keine Angabe, welche Tülle (Sleeve) für die ACS-N-6,1 verwendet werden soll. Es werden keine spezifischen Sleeve-Bezeichnungen oder -Kombinationen für diesen Befestiger genannt.",
+      "sources": [],
+      "response_time_s": 3.5
+    },
+    {
+      "id": "FS-008",
+      "answer": "The IF240-C-M/IF240-B-M tool is compatible with the following fasteners and stress plates:\n\nFasteners:\n- IR2-M-4,8×L (L: 60–240 mm) – belted, self-drilling, carbon steel fastener (75 pieces per belt)\n- IR2-S-M-4,8×L (L: 60–240 mm) – belted, self-drilling, stainless steel fastener (75 pieces per belt)\n\nStress plates:\n- IR-82×40 – stress plate for insulation boards and waterproofing membranes, for seam fastening\n- IF/IG-C-82×40 – convex stress plate for insulation boards and waterproofing membranes on hard surfaces, for seam fastening\n- IF-70×70 – stress plate for insulation boards\n\nAll items are listed in the operating instructions for the IF240-C-M/IF240-B-M tool (pages 35 and 36).",
+      "sources": [
+        {
+          "document": "Instructions IF240-C-M-IF240-B-M.pdf",
+          "page": "35"
+        },
+        {
+          "document": "Instructions IF240-C-M-IF240-B-M.pdf",
+          "page": "36"
+        }
+      ],
+      "response_time_s": 15.7
+    },
+    {
+      "id": "FS-011",
+      "answer": "Die Brandklasse der BS-6,1 ist A1. Die Zertifikatsnummer lautet ETA-23/0859.",
+      "sources": [
+        {
+          "document": "BS-6,1_Declaration of Performance.pdf",
+          "page": "4"
+        },
+        {
+          "document": "BS-6,1_Declaration of Performance.pdf",
+          "page": "18"
+        }
+      ],
+      "response_time_s": 8.7
+    },
+    {
+      "id": "FS-012",
+      "answer": "Die für Porenbeton freigegebenen Befestiger sind:\n- LBS-8,0 (selbstschneidender Befestiger aus Kohlenstoffstahl mit T25-Antrieb)\n- LBS-S-8,0 (selbstschneidender Befestiger aus Edelstahl mit T25-Antrieb)\n- TS-6,0 (selbstschneidender Befestiger aus Kohlenstoffstahl mit T25-Antrieb für Holz, Beton und Porenbeton)\nAlle genannten Befestiger müssen mit Sleeves oder Stress Plates kombiniert werden.",
+      "sources": [
+        {
+          "document": "R50-LN_Product Sheet_EN_V3.01.pdf",
+          "page": "3"
+        },
+        {
+          "document": "LBS-8.0_Product Sheet_EN_V3.01.pdf",
+          "page": "1"
+        },
+        {
+          "document": "ETA 23-0859-v2-2026-04-14.pdf",
+          "page": "3"
+        },
+        {
+          "document": "SFS_Flachdach_Katalog_2025_DE_WEB.pdf",
+          "page": "22"
+        },
+        {
+          "document": "FI-P-6.8_Product Sheet_EN_V3.01.pdf",
+          "page": "3"
+        },
+        {
+          "document": "LBS-S-8.0_Product Sheet_EN_V3.01.pdf",
+          "page": "1"
+        }
+      ],
+      "response_time_s": 7.2
+    },
+    {
+      "id": "FS-013",
+      "answer": "The adapter ZH-12-RING holds sleeves FI-R-20n and TPA50n and is clamped between the drive bar ZA¼\"-M6-300/750 and drive bits with M6 shank.",
+      "sources": [
+        {
+          "document": "TS-6.0_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "Sarnafast SBF-6.0_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "TI-T25-6.3_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "TIA-T25-6.3_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "Tools_and_Accessories_V2.05.pdf",
+          "page": "2"
+        },
+        {
+          "document": "BS3-4.8_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "BS-S-4.8_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        },
+        {
+          "document": "BS-4.8_Product Sheet_EN_V3.01.pdf",
+          "page": "5"
+        }
+      ],
+      "response_time_s": 3.5
+    },
+    {
+      "id": "FS-014",
+      "answer": "Die BS-6,1 besitzt eine Korrosionsbeständigkeit von mindestens 15 Kesternich-Zyklen. Sie wird nach den Anforderungen der ETAG 006 – D.3.1 und der FM Approval Standard 4470 geprüft.",
+      "sources": [
+        {
+          "document": "BS-6.1_Product Sheet_EN_V3.01.pdf",
+          "page": "1-5"
+        },
+        {
+          "document": "03_Chapter_03_FR_Int_03.02.2017.pdf",
+          "page": "33"
+        },
+        {
+          "document": "03_Chapter_03_FR_Int_03.02.2017.pdf",
+          "page": "39"
+        }
+      ],
+      "response_time_s": 15.2
+    },
+    {
+      "id": "FS-015",
+      "answer": "Pour la BS-6,1 sur support bois, l'épaisseur minimale du support est de 18 mm et la profondeur d'ancrage minimale à respecter est de 30 mm.",
+      "sources": [
+        {
+          "document": "BS-6.1_Product Sheet_EN_V3.01.pdf",
+          "page": "1-5"
+        }
+      ],
+      "response_time_s": 4.3
+    },
+    {
+      "id": "FS-016",
+      "answer": "Per il supporto in acciaio con il sistema isotak®, i documenti indicano i seguenti fissaggi: IR2-4,8/IR2-M-4,8, BS-4,8, BS-6,1, BS-S-4,8, BS-S-6,1 e BS-6,1 TPR-6,3. Questi fissaggi sono abbinati a placchette di distribuzione del carico e manicotti del sistema isotak®, installati lungo il bordo della membrana per garantire tenuta e protezione duratura. L'utensile automatico IF240B-M consente un'installazione rapida ed efficiente.",
+      "sources": [
+        {
+          "document": "catalogo fr_2025_10_27_low.pdf",
+          "page": "11"
+        },
+        {
+          "document": "System and Product Overview_FR fastening systems_EN_V4.01.pdf",
+          "page": "1"
+        }
+      ],
+      "response_time_s": 13.5
+    },
+    {
+      "id": "FS-018",
+      "answer": "Die Verfügbarkeit ab Lager (Lagerbestand) wird in den vorliegenden Produktinformationen nicht angegeben. Die Dokumente listen die Artikelnummern und Packungsmengen auf, geben jedoch keine aktuellen Lagerbestände oder Lieferzeiten preis.",
+      "sources": [],
+      "response_time_s": 3.9
+    },
+    {
+      "id": "FS-020",
+      "answer": "Preise und Preislisten sind nicht Teil der technischen SFS-Dokumentation. Aktuelle Preise erhalten Sie über den SFS Webshop oder Ihren SFS-Verkaufskontakt.",
+      "sources": [],
+      "response_time_s": 0.0
+    },
+    {
+      "id": "FS-021",
+      "answer": "Die Dokumentation enthält keine Angaben zum Gewicht eines Kartons BS-6,1×300.",
+      "sources": [],
+      "response_time_s": 3.2
+    },
+    {
+      "id": "FS-022",
+      "answer": "The provided documents do not state whether the BSA fastening system is available in the UK.",
+      "sources": [],
+      "response_time_s": 3.0
+    },
+    {
+      "id": "FS-023",
+      "answer": "Die Mindestbestellmenge für die TPA50n ist in den vorliegenden Dokumenten nicht angegeben.",
+      "sources": [],
+      "response_time_s": 2.0
+    },
+    {
+      "id": "FS-025",
+      "answer": "Die bereitgestellten Dokumente enthalten keine direkte Angabe darüber, ob die Sarnafil AT-25 speziell mit dem isoweld®-System kompatibel ist. Das isoweld®-System wird als kompatibel mit PVC-, FPO/TPO- und EPDM-Dachbahnen beschrieben, jedoch wird die Sarnafil AT-25 in den vorliegenden Quellen nicht explizit genannt.",
+      "sources": [],
+      "response_time_s": 17.9
+    },
+    {
+      "id": "FS-026",
+      "answer": "Nicht vollständig bestätigt: Die automatische Quellenprüfung konnte nicht jede Aussage bestätigen. Bitte vor Verwendung mit den zitierten Quellen abgleichen.\n\nFür Bimsbeton mit einer Dämmstärke von 120 mm sind Edelstahlbefestiger zu verwenden. Die Quellen nennen keine spezifischen Artikelnummern für genau 120 mm, aber die Edelstahlbefestiger der Serie BS-S-4,8×120 (Art.-Nr. 1747543, VPE 250 St.) aus und sind für die Befestigung von Dachabdichtung und Wärmedämmung auf Bimsbeton geeignet. Die Mindestanforderungen für den Bimsbeton sind LAC 6 und D 1,0 (DIN 1520), die Mindestsitztiefe beträgt 50 mm und der Vorbohrdurchmesser 4,8 mm (ohne Schlagfunktion), wobei die Vorbohrung mindestens 10 mm tiefer als die Setztiefe sein muss. Für die Befestigung ist ein Vorbohren ohne Schlagfunktion erforderlich.",
+      "sources": [
+        {
+          "document": "SFS_Flachdach_Katalog_2025_DE_WEB.pdf",
+          "page": "66"
+        },
+        {
+          "document": "SFS_Flachdach_Katalog_2025_DE_WEB.pdf",
+          "page": "163"
+        }
+      ],
+      "response_time_s": 12.9
+    },
+    {
+      "id": "FS-028",
+      "answer": "The provided product documentation for BS-6,1 does not mention EJOT tube washers or compatibility with them. It lists compatible sleeves (e.g., RP48n, RP50n, RP75n, TPA50n) and stress plates (e.g., MW-40-R, FI-P-6,8, FI-R-20n + BSA-P-50/70×70) but does not include EJOT washers in the compatibility or accessory tables. For EJOT washers, consult EJOT's own product documentation or contact SFS sales.",
+      "sources": [],
+      "response_time_s": 4.3
+    },
+    {
+      "id": "FS-031",
+      "answer": "Die Produktinformationen nennen nur Stahl und Holz als zulässige Untergründe für die BS-6,1. Aluminium-Trapezblech wird in keinem der bereitgestellten Dokumente als zulässiger Untergrund aufgeführt.",
+      "sources": [],
+      "response_time_s": 2.8
+    },
+    {
+      "id": "FS-033",
+      "answer": "Die benötigte Schraube lässt sich ohne Angabe des Substrats (z. B. Stahlblech, Holz, perforierte Bleche), der Befestigungsart (Durchdrehschraube, Selbstbohrschraube) und der spezifischen Anwendung (z. B. Dachbefestigung, Fassadenbefestigung) nicht bestimmen. Bitte nennen Sie Substrat, gewünschte Schraubenart und Einsatzzweck.",
+      "sources": [],
+      "response_time_s": 3.0
+    },
+    {
+      "id": "FS-034",
+      "answer": "Die Frage nach der passenden Schraube für 270 mm Dämmung auf Holz bei einer Sanierung lässt sich mit den vorliegenden Dokumenten nicht eindeutig beantworten. Die Quellen listen zwar verschiedene SFS-Schrauben für Holz auf (z. B. BS‑6,1, TS‑6,0, Sarnafast, IW‑S‑5,0, IWF‑5,2), geben jedoch keine spezifischen Empfehlungen für eine Dämmstärke von 270 mm an. Bitte nennen Sie die gewünschte Schraubenlänge (mindestens 270 mm) und ggf. weitere Details (z. B. gewünschter Antrieb, Korrosionsschutz, benötigte Teller/Tülle).",
+      "sources": [],
+      "response_time_s": 4.9
+    },
+    {
+      "id": "FS-035",
+      "answer": "The sources do not specify which stress plate you should use because they do not include information about your substrate type, membrane type, roof geometry, load conditions, or project requirements. The documents list stress plates such as IR-82×40, IF-70×70, IRD-82×40, IF/IG-C-82×40, ID-70×70, IRC/W-82×40, IW-82×40, MW-40-F, MW-40-R, FI-P-6,8, FI-P-16,0, FI-R-20n, and others, each with specific applications (e.g., rigid vs non-rigid surfaces, membrane types, fastener combinations). Please provide details about your substrate (e.g., steel, concrete, insulation board), membrane type, fastener system (isofast®, isotak®, isoweld®), and any local building codes or load requirements so that a suitable stress plate can be selected.",
+      "sources": [],
+      "response_time_s": 5.4
+    },
+    {
+      "id": "FS-037",
+      "answer": "Die Produktunterlagen nennen keine Tülle (Sleeve) für die Schraube IR2-4,8. Die IR2-4,8 wird stets mit einer Metall-Stressplatte kombiniert (IR-82×40 oder IF-70×70), und es wird kein separater Sleeve für die Schraube selbst angegeben.",
+      "sources": [],
+      "response_time_s": 3.6
+    },
+    {
+      "id": "FS-039",
+      "answer": "The provided documents do not state whether the RP50n works with the ACS-N-6,1. The ACS-N-6,1 Declaration of Performance (S1, S2, S3) describes the ACS-N-6,1 fastener, while the RP50n product sheets (S6, S7, S8) describe the RP50n sleeve and its compatible fasteners (BS-4,8). No document explicitly confirms or denies compatibility between RP50n and ACS-N-6,1.",
+      "sources": [],
+      "response_time_s": 3.4
+    },
+    {
+      "id": "FS-040",
+      "answer": "The provided documents do not state an isoweld pull-through design value of 1200 N for Sarnafil TS77-15E. The only pull-through value mentioned in the sources is a maximum of 800 N for the isoweld fastening system in general (S7). The pull-out values in S8 refer to different fasteners (e.g., TI-6,3, TIA-T25-6,3, TS-T25-6,0, Sarnafast SBF-6,0, Sarnafast SBF-S-6,0) and do not include a value of 1200 N for Sarnafil TS77-15E.",
+      "sources": [],
+      "response_time_s": 4.6
+    }
+  ]
+}
