@@ -1,8 +1,9 @@
-import { AlertTriangle, ArrowRight, Check, CircleHelp, Copy, Loader2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, CircleHelp, Copy, Loader2, ShieldAlert, Workflow } from "lucide-react";
 import { useState } from "react";
 import type { Turn } from "../sfs/SfsAssistant";
 import { STAGE_LABEL, STATUS, TONE_CLASSES, type Tone } from "../status";
 import { AnswerText } from "./AnswerText";
+import { PipelineView } from "./PipelineView";
 
 const TONE_ICON: Record<Tone, typeof Check> = { ok: Check, missing: AlertTriangle, ask: CircleHelp, review: ShieldAlert };
 
@@ -17,6 +18,7 @@ interface Props {
 
 export function AnswerCard({ turn, selected, activeSource, onSelect, onCite, onAsk }: Props) {
   const [copied, setCopied] = useState(false);
+  const [showPipeline, setShowPipeline] = useState(true);
   const { final } = turn;
   const meta = final ? STATUS[final.status] : undefined;
   const tone = meta ? TONE_CLASSES[meta.tone] : undefined;
@@ -114,10 +116,25 @@ export function AnswerCard({ turn, selected, activeSource, onSelect, onCite, onA
               {final.timings.ttft_ms != null && ` · first token ${(final.timings.ttft_ms / 1000).toFixed(1)} s`}
               {final.timings.verify_ms != null && ` · verify ${final.timings.verify_ms} ms`}
             </span>
-            <button onClick={(e) => { e.stopPropagation(); copy(); }} className="inline-flex items-center gap-1 hover:text-slate-700">
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? "Copied" : "Copy with sources"}
-            </button>
+            <span className="flex items-center gap-3">
+              <button onClick={(e) => { e.stopPropagation(); setShowPipeline((v) => !v); }} className="inline-flex items-center gap-1 hover:text-slate-700">
+                <Workflow className="h-3.5 w-3.5" /> {showPipeline ? "Hide pipeline" : "Show pipeline"}
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); copy(); }} className="inline-flex items-center gap-1 hover:text-slate-700">
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? "Copied" : "Copy with sources"}
+              </button>
+            </span>
           </div>
+        )}
+
+        {showPipeline && !turn.error && (
+          <PipelineView
+            trace={final?.trace}
+            running={!final}
+            totalMs={final?.timings.total_ms}
+            model={final?.model}
+            corpus={final?.corpus_version}
+          />
         )}
       </div>
     </article>

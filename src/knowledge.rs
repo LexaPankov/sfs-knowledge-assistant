@@ -77,6 +77,15 @@ impl Knowledge {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
+    /// Clamping rows, variants and products, for the pipeline trace.
+    pub fn stats(&self) -> (usize, usize, usize) {
+        (
+            self.clamping.len(),
+            self.variants.len(),
+            self.products.len(),
+        )
+    }
+
     pub fn is_empty(&self) -> bool {
         self.clamping.is_empty() && self.products.is_empty()
     }

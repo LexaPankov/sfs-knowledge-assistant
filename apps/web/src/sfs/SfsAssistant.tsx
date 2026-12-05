@@ -104,7 +104,7 @@ export default function SfsAssistant() {
         {/* left: conversation */}
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto px-8 py-6">
-            <div className="mx-auto max-w-3xl space-y-4">
+            <div className="mx-auto max-w-4xl space-y-4">
               {turns.length === 0 && (
                 <div className="pt-16">
                   <h2 className="mb-2 text-2xl font-semibold tracking-tight">Ask about SFS fastening products</h2>

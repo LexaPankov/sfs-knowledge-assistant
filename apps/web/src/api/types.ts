@@ -31,6 +31,34 @@ export interface Timings {
   total_ms: number;
 }
 
+export interface TraceStep {
+  id: string;
+  label: string;
+  service: string;
+  detail: string;
+  ms: number;
+  state: "ok" | "skip" | "hit" | "flag" | "pending";
+}
+
+export interface TraceSource {
+  id: string;
+  kind: "knowledge" | "document" | "chunk";
+  title: string;
+  location: string;
+  tier: number;
+  score: number;
+  cited: boolean;
+}
+
+export interface PipelineTrace {
+  path: string;
+  language: string;
+  collection: string;
+  steps: TraceStep[];
+  sources: TraceSource[];
+  hashes: [string, string][];
+}
+
 export interface Final {
   request_id: string;
   status: Status;
@@ -44,6 +72,7 @@ export interface Final {
   verified?: boolean;
   model: string;
   corpus_version: string;
+  trace?: PipelineTrace;
 }
 
 export interface Health {

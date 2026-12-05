@@ -453,6 +453,44 @@ pub struct AskResponse {
     pub request_id: String,
     #[serde(default)]
     pub model: String,
+    /// How this answer was produced: every stage, its service and timing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<PipelineTrace>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PipelineTrace {
+    /// "rules", "cache", "knowledge + retrieval" or "retrieval".
+    pub path: String,
+    pub language: String,
+    pub collection: String,
+    pub steps: Vec<TraceStep>,
+    pub sources: Vec<TraceSource>,
+    #[serde(default)]
+    pub hashes: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceStep {
+    pub id: String,
+    pub label: String,
+    pub service: String,
+    pub detail: String,
+    pub ms: f64,
+    /// "ok", "skip", "hit" or "flag".
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TraceSource {
+    pub id: String,
+    /// "knowledge", "document" or "chunk".
+    pub kind: String,
+    pub title: String,
+    pub location: String,
+    pub tier: u8,
+    pub score: f32,
+    pub cited: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

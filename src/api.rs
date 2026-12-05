@@ -19,7 +19,10 @@ use crate::{
     config::Config,
     embedding::EmbeddingEngine,
     messages::{Lang, Message, reply_language, text},
-    models::{AnswerStatus, AskRequest, AskResponse, Citation, RetrievedChunk},
+    models::{
+        AnswerStatus, AskRequest, AskResponse, Citation, PipelineTrace, RetrievedChunk,
+        TraceSource, TraceStep,
+    },
     qdrant::QdrantStore,
     research::{PaperReport, Pledge, PledgeBoard, PledgeRequest, ResearchService},
 };
@@ -186,12 +189,94 @@ pub async fn compare(
     run_query(state, request, true).await.map(Json)
 }
 
+/// Times each pipeline stage for the UI's pipeline view.
+struct Tracer {
+    steps: Vec<TraceStep>,
+    mark: Instant,
+}
+
+impl Tracer {
+    fn new(started: Instant) -> Self {
+        Self {
+            steps: Vec::new(),
+            mark: started,
+        }
+    }
+
+    fn step(&mut self, id: &str, label: &str, service: &str, detail: String, state: &str) {
+        let now = Instant::now();
+        let ms = if state == "skip" {
+            0.0
+        } else {
+            now.duration_since(self.mark).as_secs_f64() * 1000.0
+        };
+        self.steps.push(TraceStep {
+            id: id.to_string(),
+            label: label.to_string(),
+            service: service.to_string(),
+            detail,
+            ms,
+            state: state.to_string(),
+        });
+        self.mark = now;
+    }
+
+    fn finish(
+        self,
+        state: &AppState,
+        path: &str,
+        lang: Lang,
+        sources: Vec<TraceSource>,
+        hashes: Vec<(String, String)>,
+    ) -> PipelineTrace {
+        PipelineTrace {
+            path: path.to_string(),
+            language: format!("{lang:?}").to_lowercase(),
+            collection: state.config.qdrant_collection.clone(),
+            steps: self.steps,
+            sources,
+            hashes,
+        }
+    }
+}
+
+fn trace_sources(sources: &[RetrievedChunk], cited: &[String]) -> Vec<TraceSource> {
+    sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let kind = if source.id.starts_with("kb:") {
+                "knowledge"
+            } else if source.id.starts_with("doc:") {
+                "document"
+            } else {
+                "chunk"
+            };
+            let alias = format!("S{}", index + 1);
+            TraceSource {
+                id: alias.clone(),
+                kind: kind.to_string(),
+                title: if source.title.is_empty() {
+                    source.source.clone()
+                } else {
+                    source.title.clone()
+                },
+                location: source.location.clone(),
+                tier: crate::qdrant::source_tier(&source.source, false),
+                score: source.score,
+                cited: cited.iter().any(|id| id == &alias),
+            }
+        })
+        .collect()
+}
+
 async fn run_query(
     state: AppState,
     request: AskRequest,
     compare: bool,
 ) -> Result<AskResponse, ApiError> {
     let started = Instant::now();
+    let mut tracer = Tracer::new(started);
     let question = request.question.trim();
     let lang = reply_language(&request.language, question);
     if question.is_empty() {
@@ -206,8 +291,32 @@ async fn run_query(
             text(lang, Message::QuestionTooLong).to_string(),
         ));
     }
+    tracer.step(
+        "input",
+        "Input guard",
+        "Axum API · Rust",
+        format!(
+            "{} chars · reply in {}",
+            question.chars().count(),
+            format!("{lang:?}").to_uppercase()
+        ),
+        "ok",
+    );
 
-    if let Some(routed) = crate::router::route(question, lang) {
+    let routed = crate::router::route(question, lang);
+    tracer.step(
+        "router",
+        "Rule router",
+        "src/router.rs · deterministic",
+        if routed.is_some() {
+            "matched an SFS rule: answered without a model call".to_string()
+        } else {
+            "no rule matched: continue to retrieval".to_string()
+        },
+        if routed.is_some() { "hit" } else { "ok" },
+    );
+    if let Some(routed) = routed {
+        let trace = tracer.finish(&state, "rules", lang, Vec::new(), Vec::new());
         return Ok(AskResponse {
             status: routed.status,
             answer: routed.answer.to_string(),
@@ -218,6 +327,7 @@ async fn run_query(
             corpus_version: state.config.corpus_version.clone(),
             request_id: Uuid::new_v4().to_string(),
             model: "SFS rules · no model call".to_string(),
+            trace: Some(trace),
         });
     }
 
@@ -233,10 +343,25 @@ async fn run_query(
         &state.config.corpus_version,
         &state.config.llm_name,
     );
-    if let Some(mut cached) = state.cache.get(&cache_key) {
+    let cached = state.cache.get(&cache_key);
+    tracer.step(
+        "cache",
+        "Answer cache",
+        "in-memory · key = question + corpus + model",
+        if cached.is_some() {
+            "hit: verified answer reused".to_string()
+        } else {
+            "miss".to_string()
+        },
+        if cached.is_some() { "hit" } else { "ok" },
+    );
+    if let Some(mut cached) = cached {
+        let original = cached.trace.take().unwrap_or_default();
+        let trace = tracer.finish(&state, "cache", lang, original.sources, original.hashes);
         cached.cached = true;
         cached.latency_ms = started.elapsed().as_millis();
         cached.request_id = Uuid::new_v4().to_string();
+        cached.trace = Some(trace);
         return Ok(cached);
     }
 
@@ -245,29 +370,91 @@ async fn run_query(
         .embed_query(question)
         .await
         .map_err(|error| internal_error(error, lang))?;
+    tracer.step(
+        "embed",
+        "Embed question",
+        "MLX · Qwen3-Embedding-0.6B · local",
+        format!(
+            "dense {} dims + sparse {} terms (hashed IDF, DE↔EN glossary)",
+            query_embedding.dense.len(),
+            query_embedding.sparse.indices.len()
+        ),
+        "ok",
+    );
+    let limit = if state.config.rerank_enabled {
+        RERANK_CANDIDATES
+    } else {
+        CONTEXT_SOURCES
+    };
     let candidates = state
         .qdrant
-        .search(
-            &query_embedding,
-            question,
-            if state.config.rerank_enabled {
-                RERANK_CANDIDATES
-            } else {
-                CONTEXT_SOURCES
-            },
-        )
+        .search(&query_embedding, question, limit)
         .await
         .map_err(|error| internal_error(error, lang))?;
+    let candidate_pool = limit.max(32);
+    tracer.step(
+        "search",
+        "Hybrid search",
+        "Qdrant · vector database",
+        format!(
+            "top {candidate_pool} dense + top {candidate_pool} sparse, fused with source tiers{} → {}",
+            if state.config.product_code_boost { " and product-code boost" } else { "" },
+            candidates.len()
+        ),
+        "ok",
+    );
     // Deterministic selections from product tables come first; retrieval
     // fills the remaining slots.
     let mut facts = state.knowledge.facts(question);
-    match state.qdrant.document_wide(question).await {
-        Ok(Some(document)) => facts.push(document),
-        Ok(None) => {}
-        Err(error) => tracing::warn!(error = %format!("{error:#}"), "document-wide read failed"),
-    }
+    let (clamping, variants, products) = state.knowledge.stats();
+    tracer.step(
+        "knowledge",
+        "Product knowledge",
+        "knowledge.json · deterministic solvers",
+        if facts.is_empty() {
+            format!("{clamping} clamping rows, {variants} variants, {products} products checked: no table rule applies")
+        } else {
+            format!(
+                "{} computed fact(s): {}",
+                facts.len(),
+                facts
+                    .iter()
+                    .map(|fact| match fact.id.trim_start_matches("kb:") {
+                        "clamping" => "clamping-range selection",
+                        "variant" => "variant existence check",
+                        "application" => "membrane → plate → fastener chain",
+                        other => other,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        },
+        if facts.is_empty() { "ok" } else { "hit" },
+    );
+    let document = match state.qdrant.document_wide(question).await {
+        Ok(document) => document,
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "document-wide read failed");
+            None
+        }
+    };
+    tracer.step(
+        "document",
+        "Whole-document read",
+        "Qdrant · scroll by source",
+        match &document {
+            Some(document) => format!("\"which/all\" question: read all of {}", document.title),
+            None => "not a which/all question".to_string(),
+        },
+        if document.is_some() { "hit" } else { "skip" },
+    );
+    let used_knowledge = !facts.is_empty();
+    facts.extend(document);
     let candidates: Vec<RetrievedChunk> = facts.into_iter().chain(candidates).collect();
-    let sources = if state.config.rerank_enabled && candidates.len() > CONTEXT_SOURCES {
+    let candidate_count = candidates.len();
+    let sources: Vec<RetrievedChunk> = if state.config.rerank_enabled
+        && candidates.len() > CONTEXT_SOURCES
+    {
         match state
             .apertus
             .rerank(question, &candidates, CONTEXT_SOURCES)
@@ -282,7 +469,27 @@ async fn run_query(
     } else {
         candidates.into_iter().take(CONTEXT_SOURCES).collect()
     };
+    tracer.step(
+        "context",
+        "Context selection",
+        if state.config.rerank_enabled {
+            "Apertus rerank"
+        } else {
+            "rank order · facts first"
+        },
+        format!(
+            "{candidate_count} candidates → {} sources sent to the model",
+            sources.len()
+        ),
+        "ok",
+    );
+    let path = if used_knowledge {
+        "knowledge + retrieval"
+    } else {
+        "retrieval"
+    };
     if sources.is_empty() {
+        let trace = tracer.finish(&state, path, lang, Vec::new(), Vec::new());
         return Ok(AskResponse {
             status: AnswerStatus::NotInDocuments,
             answer: text(lang, Message::NoSources).to_string(),
@@ -293,6 +500,7 @@ async fn run_query(
             corpus_version: state.config.corpus_version.clone(),
             request_id: Uuid::new_v4().to_string(),
             model: state.config.llm_name.clone(),
+            trace: Some(trace),
         });
     }
 
@@ -301,6 +509,16 @@ async fn run_query(
         .answer(question, &request.language, mode, &sources)
         .await
         .map_err(|error| internal_error(error, lang))?;
+    tracer.step(
+        "generate",
+        "Answer generation",
+        "Apertus v1.5 70B · Keera gateway",
+        format!(
+            "temperature 0 · JSON mode · prompt {PROMPT_VERSION} · status \"{}\"",
+            draft.status
+        ),
+        "ok",
+    );
     let mut status = map_status(&draft.status);
     let check = check_citations(&draft.answer, &draft.citation_ids, sources.len());
     let citation_ids = check.ids.clone();
@@ -314,11 +532,28 @@ async fn run_query(
         status = AnswerStatus::NeedsHumanReview;
         answer = text(lang, Message::UnknownSource).to_string();
     }
+    let citation_flagged = (!citations_valid && draft.status == "answered") || check.unknown_marker;
+    tracer.step(
+        "citations",
+        "Citation gate",
+        "Rust · deterministic",
+        if citation_flagged {
+            "answer cites a source that was not retrieved: blocked".to_string()
+        } else {
+            format!(
+                "{} citation(s), all point to retrieved sources",
+                citation_ids.len()
+            )
+        },
+        if citation_flagged { "flag" } else { "ok" },
+    );
 
     let verifier_needed = state.config.verifier_enabled
         && citations_valid
         && (mode == "compare" || contains_safety_terms(question));
     let mut verifier_used = false;
+    let mut verifier_detail = "not needed: no comparison or safety topic".to_string();
+    let mut verifier_state = "skip";
     if verifier_needed
         && matches!(
             &status,
@@ -329,23 +564,39 @@ async fn run_query(
         let mut cited_draft = draft.clone();
         cited_draft.citation_ids = citation_ids.clone();
         match state.apertus.verify(question, &cited_draft, &sources).await {
-            Ok(result) if result.passed => {}
+            Ok(result) if result.passed => {
+                verifier_detail = "second Apertus pass: every claim supported".to_string();
+                verifier_state = "ok";
+            }
             Ok(_) | Err(_) => {
                 status = AnswerStatus::NeedsHumanReview;
                 // Citations are valid here, so keep the cited draft visible
                 // behind an explicit warning instead of hiding it.
                 answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
+                verifier_detail = "unsupported claim found: answer flagged for review".to_string();
+                verifier_state = "flag";
             }
         }
     }
+    tracer.step(
+        "verify",
+        "Claim verifier",
+        "Apertus v1.5 70B · second pass",
+        verifier_detail,
+        verifier_state,
+    );
 
     // A deterministic guard for what the model checks least reliably: values
     // borrowed from a similarly named product's table row.
     // Comparisons only: there several similarly named products meet in one
     // answer. In other answers table first columns are often categories
     // ("concrete substrate"), which would raise false alarms.
+    let mut guard_state = "skip";
+    let mut guard_detail = "comparisons only".to_string();
     if mode == "compare" && matches!(&status, AnswerStatus::Answered) {
         let issues = misattributed_values(question, &answer, &sources);
+        guard_state = "ok";
+        guard_detail = "no values borrowed from another product's row".to_string();
         if !issues.is_empty() {
             tracing::warn!(
                 ?issues,
@@ -353,23 +604,45 @@ async fn run_query(
             );
             status = AnswerStatus::NeedsHumanReview;
             answer = format!("{}\n\n{}", text(lang, Message::VerifierWarning), answer);
+            guard_state = "flag";
+            guard_detail = format!("{} value(s) belong to another product", issues.len());
         }
     }
+    tracer.step(
+        "attribution",
+        "Attribution guard",
+        "Rust · table rows by product",
+        guard_detail,
+        guard_state,
+    );
 
     // One line per answer to locate run-to-run differences: same query and
     // retrieval hashes with a different answer hash point at generation.
     let source_ids: Vec<&str> = sources.iter().map(|source| source.id.as_str()).collect();
+    let hashes = vec![
+        ("query".to_string(), short_hash(question)),
+        ("retrieval".to_string(), short_hash(&source_ids.join("|"))),
+        ("answer".to_string(), short_hash(&answer)),
+        ("prompt".to_string(), PROMPT_VERSION.to_string()),
+    ];
     tracing::info!(
-        query_hash = %short_hash(question),
-        retrieval_hash = %short_hash(&source_ids.join("|")),
+        query_hash = %hashes[0].1,
+        retrieval_hash = %hashes[1].1,
         prompt_version = PROMPT_VERSION,
         model = %state.config.llm_name,
         status = ?status,
-        answer_hash = %short_hash(&answer),
+        answer_hash = %hashes[2].1,
         "answer trace"
     );
 
     let citations = citations_for(&sources, &citation_ids);
+    let trace = tracer.finish(
+        &state,
+        path,
+        lang,
+        trace_sources(&sources, &citation_ids),
+        hashes,
+    );
     let response = AskResponse {
         status,
         answer,
@@ -380,6 +653,7 @@ async fn run_query(
         corpus_version: state.config.corpus_version.clone(),
         request_id: Uuid::new_v4().to_string(),
         model: state.config.llm_name.clone(),
+        trace: Some(trace),
     };
 
     if matches!(&response.status, AnswerStatus::Answered) && !response.citations.is_empty() {

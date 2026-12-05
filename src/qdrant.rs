@@ -808,7 +808,7 @@ fn asks_for_paperwork(question: &str) -> bool {
 /// Ranks current official documents first: 0 = catalogues, product sheets
 /// and installation guidance, 1 = other material, 2 = the archive of flat-roof
 /// info bulletins up to 2019, 3 = warranties, declarations and certificates.
-fn source_tier(source: &str, wants_paperwork: bool) -> u8 {
+pub fn source_tier(source: &str, wants_paperwork: bool) -> u8 {
     let lower = source.to_lowercase();
     if is_paperwork(&lower) {
         return if wants_paperwork { 1 } else { 3 };
